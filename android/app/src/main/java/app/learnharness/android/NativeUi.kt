@@ -90,8 +90,12 @@ private fun Logo(size: androidx.compose.ui.unit.Dp) {
     // NEVER R.mipmap.ic_launcher: on API 26+ it resolves to the adaptive-icon
     // XML (AdaptiveIconDrawable), which painterResource rejects with
     // IllegalArgumentException -> launch crash android.6. Foreground is PNG-only.
-    Image(painterResource(R.mipmap.ic_launcher_foreground), "LearnHarness",
-        Modifier.size(size).clip(CircleShape))
+    // Logo artwork is white-on-transparent: dark backing circle in both themes.
+    Box(Modifier.size(size).clip(CircleShape).background(Color(0xFF111112)),
+        contentAlignment = Alignment.Center) {
+        Image(painterResource(R.mipmap.ic_launcher_foreground), "LearnHarness",
+            Modifier.size(size * 0.82f).clip(CircleShape))
+    }
 }
 
 @Composable
@@ -424,11 +428,6 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                     }
                     Row(Modifier.align(Alignment.TopEnd),
                         verticalAlignment = Alignment.CenterVertically) {
-                        if (screen != Screen.CHAT) {
-                            TextButton(onClick = { screen = Screen.CHAT }) {
-                                Text("Native", color = Accent)
-                            }
-                        }
                         var menu by remember { mutableStateOf(false) }
                         FloatingCircle(Icons.Filled.MoreVert, "More") { menu = true }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -649,14 +648,6 @@ private fun DrawerContent(
         // Profile footer card (Muse drawer bottom)
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(25.dp))
             .background(Surface).padding(vertical = 6.dp)) {
-            Row(Modifier.fillMaxWidth().height(56.dp).clickable { onProviders() }
-                .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Lock, null, tint = Muted, modifier = Modifier.size(24.dp))
-                Spacer(Modifier.width(14.dp))
-                Text("Providers / API keys", color = Ink,
-                    style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                Icon(Icons.Filled.KeyboardArrowRight, null, tint = Muted)
-            }
             Row(Modifier.fillMaxWidth().height(56.dp).clickable { onWeb("/") }
                 .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Settings, null, tint = Muted, modifier = Modifier.size(24.dp))
@@ -1164,7 +1155,7 @@ private fun SpaceScreen(name: String, onStart: (String) -> Unit) {
         Text(desc, color = Muted, style = MaterialTheme.typography.bodyMedium,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         Spacer(Modifier.height(8.dp))
-        Text("Native space — content lands here as lessons generate it.",
+        Text("Content lands here as lessons generate it.",
             color = Muted, style = MaterialTheme.typography.bodySmall,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         Spacer(Modifier.height(24.dp))
@@ -1176,7 +1167,7 @@ private fun SpaceScreen(name: String, onStart: (String) -> Unit) {
     }
 }
 
-// ---- Native Knowledge Graph (Spaces): Canvas, seeded force-ish layout ----
+// ---- Knowledge Graph (Spaces): Canvas, seeded force-ish layout ----
 data class GNode(val id: String, val label: String, val statement: String = "")
 data class GEdge(val a: String, val b: String)
 
@@ -1231,7 +1222,7 @@ private fun GraphScreen() {
         val px = FloatArray(nodes.size); val py = FloatArray(nodes.size)
         val vx = FloatArray(nodes.size); val vy = FloatArray(nodes.size)
         nodes.forEachIndexed { i, _ ->
-            val ang = i * 2.39996; val r = 60f + 42f * kotlin.math.sqrt(i.toFloat())
+            val ang = i * 2.39996; val r = 90f + 70f * kotlin.math.sqrt(i.toFloat())
             px[i] = (r * kotlin.math.cos(ang)).toFloat()
             py[i] = (r * kotlin.math.sin(ang)).toFloat()
         }
@@ -1241,12 +1232,12 @@ private fun GraphScreen() {
             for (i in nodes.indices) for (j in nodes.indices) if (i != j) {
                 var dx = px[i] - px[j]; var dy = py[i] - py[j]
                 var d2 = dx * dx + dy * dy; if (d2 < 100f) { d2 = 100f }
-                val f = 2600f / d2 * alpha
+                val f = 9000f / d2 * alpha
                 val d = kotlin.math.sqrt(d2); vx[i] += dx / d * f; vy[i] += dy / d * f
             }
             edges.forEach { e ->
                 val i = idx[e.a] ?: return@forEach; val j = idx[e.b] ?: return@forEach
-                val rest = if (e.a.startsWith("arg_") || e.b.startsWith("arg_")) 55f else 110f
+                val rest = if (e.a.startsWith("arg_") || e.b.startsWith("arg_")) 85f else 175f
                 var dx = px[j] - px[i]; var dy = py[j] - py[i]
                 val d = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(1f)
                 val k = (d - rest) / d * 0.08f * alpha /
@@ -1254,7 +1245,7 @@ private fun GraphScreen() {
                 vx[i] += dx * k; vy[i] += dy * k; vx[j] -= dx * k; vy[j] -= dy * k
             }
             for (i in nodes.indices) {
-                vx[i] += -px[i] * 0.012f * alpha; vy[i] += -py[i] * 0.012f * alpha
+                vx[i] += -px[i] * 0.006f * alpha; vy[i] += -py[i] * 0.006f * alpha
                 vx[i] *= 0.6f; vy[i] *= 0.6f; px[i] += vx[i]; py[i] += vy[i]
             }
         }
@@ -1285,56 +1276,67 @@ private fun GraphScreen() {
         val state = rememberTransformableState { zoom, pan, _ ->
             scale = (scale * zoom).coerceIn(0.3f, 4f); offset += pan
         }
-        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(25.dp))
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(25.dp))
             .background(Surface)) {
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val viewW = with(density) { maxWidth.toPx() }
+            val viewH = with(density) { maxHeight.toPx() }
+            val pts = pos.first.values
+            val minX = pts.minOfOrNull { it.x } ?: 0f; val maxX = pts.maxOfOrNull { it.x } ?: 1f
+            val minY = pts.minOfOrNull { it.y } ?: 0f; val maxY = pts.maxOfOrNull { it.y } ?: 1f
+            val fit = if (pts.isEmpty()) 1f else kotlin.math.min(
+                viewW / ((maxX - minX) + 160f), viewH / ((maxY - minY) + 160f))
+                .coerceIn(0.2f, 3f)
+            val eff = scale * fit
+            val mid = Offset((minX + maxX) / 2f, (minY + maxY) / 2f)
             Canvas(Modifier.fillMaxSize()
                 .transformable(state)
-                .pointerInput(nodes, scale, offset) {
+                .pointerInput(nodes, eff, offset, mid) {
                     detectTapGestures { tap ->
                         val c = Offset(size.width / 2f, size.height / 2f)
                         selected = nodes.minByOrNull { n ->
                             val p = pos.first[n.id] ?: Offset.Zero
-                            val sp = c + offset + p * scale
+                            val sp = c + offset + (p - mid) * eff
                             (sp - tap).getDistance()
                         }?.takeIf { n ->
                             val p = pos.first[n.id] ?: Offset.Zero
-                            (c + offset + p * scale - tap).getDistance() < 48f
+                            (c + offset + (p - mid) * eff - tap).getDistance() < 64f
                         }
                     }
                 }) {
                 val c = Offset(size.width / 2f, size.height / 2f)
-                fun sp(id: String) = c + offset + (pos.first[id] ?: Offset.Zero) * scale
+                fun sp(id: String) = c + offset + ((pos.first[id] ?: Offset.Zero) - mid) * eff
                 edges.forEach { e ->
                     val a = sp(e.a); val b = sp(e.b)
                     drawLine(Muted.copy(alpha = 0.45f), a, b,
-                        strokeWidth = 1.5f * scale)
+                        strokeWidth = 2f * eff)
                     val d = b - a; val len = d.getDistance().coerceAtLeast(1f)
-                    val u = d / len; val tip = b - u * 14f * scale
-                    val perp = Offset(-u.y, u.x) * 5f * scale
-                    drawLine(Muted.copy(alpha = 0.7f), tip, tip - u * 10f * scale + perp,
-                        strokeWidth = 1.5f * scale)
-                    drawLine(Muted.copy(alpha = 0.7f), tip, tip - u * 10f * scale - perp,
-                        strokeWidth = 1.5f * scale)
+                    val u = d / len; val tip = b - u * 18f * eff
+                    val perp = Offset(-u.y, u.x) * 6f * eff
+                    drawLine(Muted.copy(alpha = 0.7f), tip, tip - u * 12f * eff + perp,
+                        strokeWidth = 2f * eff)
+                    drawLine(Muted.copy(alpha = 0.7f), tip, tip - u * 12f * eff - perp,
+                        strokeWidth = 2f * eff)
                 }
                 nodes.forEach { n ->
                     val hit = query.isNotBlank() &&
                         n.label.contains(query, ignoreCase = true)
-                    val r = (if (n.id.startsWith("arg_")) 6f else 10f + 4f * (pos.second[n.id] ?: 0)) * scale
+                    val r = (if (n.id.startsWith("arg_")) 8f else 14f + 5f * (pos.second[n.id] ?: 0)) * eff
                     drawCircle(if (hit || selected?.id == n.id) Accent else Surface2,
                         radius = r, center = sp(n.id))
                     drawCircle(Accent, radius = r, center = sp(n.id),
-                        style = Stroke(width = 1.5f * scale))
+                        style = Stroke(width = 2f * eff))
                 }
             }
             // Labels as overlay text (Canvas text needs paint plumbing)
             nodes.forEach { n ->
                 val p = pos.first[n.id] ?: Offset.Zero
-                Text(n.label, color = Ink, fontSize = (11f * scale).coerceIn(9f, 16f).sp,
+                Text(n.label, color = Ink, fontSize = (13f * eff).coerceIn(11f, 18f).sp,
                     maxLines = 1,
                     modifier = Modifier.align(Alignment.Center)
                         .graphicsLayer {
-                            translationX = offset.x + p.x * scale
-                            translationY = offset.y + p.y * scale + 14f * scale
+                            translationX = offset.x + (p.x - mid.x) * eff
+                            translationY = offset.y + (p.y - mid.y) * eff + 20f * eff
                         })
             }
         }
