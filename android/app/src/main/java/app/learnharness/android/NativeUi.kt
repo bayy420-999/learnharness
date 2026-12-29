@@ -20,6 +20,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -62,6 +65,34 @@ fun LhTheme(content: @Composable () -> Unit) {
 }
 
 enum class Screen { CHAT, WEB }
+
+/** Mic glyph (not in material-icons-core; avoids the extended artifact). */
+private val MicIcon: ImageVector = ImageVector.Builder(
+    name = "Mic", defaultWidth = 24.dp, defaultHeight = 24.dp,
+    viewportWidth = 24f, viewportHeight = 24f,
+).apply {
+    path(fill = SolidColor(Color.Black)) {
+        moveTo(12f, 14f)
+        curveTo(13.66f, 14f, 15f, 12.66f, 15f, 11f)
+        verticalLineTo(5f)
+        curveTo(15f, 3.34f, 13.66f, 2f, 12f, 2f)
+        curveTo(10.34f, 2f, 9f, 3.34f, 9f, 5f)
+        verticalLineTo(11f)
+        curveTo(9f, 12.66f, 10.34f, 14f, 12f, 14f)
+        close()
+        moveTo(17.91f, 11f)
+        horizontalLineTo(19.91f)
+        curveTo(19.91f, 15.08f, 16.73f, 18.44f, 12.73f, 18.87f)
+        verticalLineTo(22f)
+        horizontalLineTo(11.27f)
+        verticalLineTo(18.87f)
+        curveTo(7.27f, 18.44f, 4.09f, 15.08f, 4.09f, 11f)
+        horizontalLineTo(6.09f)
+        curveTo(6.09f, 14.26f, 8.74f, 16.91f, 12f, 16.91f)
+        curveTo(15.26f, 16.91f, 17.91f, 14.26f, 17.91f, 11f)
+        close()
+    }
+}.build()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -566,7 +597,7 @@ private fun Composer(enabled: Boolean, modelLabel: String?,
             )
             if (text.isBlank()) {
                 IconButton(onClick = {}, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Filled.Mic, "Dictate", tint = Muted)
+                    Icon(MicIcon, "Dictate", tint = Muted)
                 }
             } else {
                 IconButton(
@@ -575,7 +606,7 @@ private fun Composer(enabled: Boolean, modelLabel: String?,
                 ) {
                     Box(Modifier.size(36.dp).clip(CircleShape).background(Accent),
                         contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.ArrowUpward, "Send", tint = Color.Black,
+                        Icon(Icons.Filled.KeyboardArrowUp, "Send", tint = Color.Black,
                             modifier = Modifier.size(20.dp))
                     }
                 }
