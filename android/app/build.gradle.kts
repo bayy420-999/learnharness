@@ -17,7 +17,9 @@ android {
         versionCode = 5
         versionName = "0.9.3-android.5"
         ndk {
-            abiFilters += "arm64-v8a"
+            // x86_64: emulator runtime (arm64 Bun SIGILLs under
+            // ndk_translation); phones use arm64-v8a.
+            abiFilters += listOf("arm64-v8a", "x86_64")
         }
     }
 
