@@ -2181,22 +2181,49 @@ private fun ProviderSheet(onDismiss: () -> Unit) {
                 style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
             providers.filter { query.isBlank() || it.first.contains(query, true) }
-                .take(60).forEach { p ->
+                .take(60).forEachIndexed { idx, p ->
                     Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                            .background(if (selected == p) Surface2 else Color.Transparent)
-                            .clickable { selected = p }.padding(12.dp),
+                        Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Surface)
+                            .border(1.dp, if (selected == p) Accent else Line,
+                                RoundedCornerShape(16.dp))
+                            .clickable { selected = p }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp))
+                            .background(SubjectColors[idx % SubjectColors.size]
+                                .copy(alpha = 0.13f)),
+                            contentAlignment = Alignment.Center) {
+                            Text(p.first.take(1).uppercase(),
+                                color = SubjectColors[idx % SubjectColors.size],
+                                fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        }
+                        Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(p.first, color = Ink)
-                            savedKeys[p.second]?.let {
-                                Text("Key saved · $it", color = Accent, fontSize = 11.sp)
+                            Text(p.first, color = Ink, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleMedium)
+                            Spacer(Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.clip(RoundedCornerShape(999.dp))
+                                    .background(Surface2)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)) {
+                                    Text(p.second, color = Muted, fontSize = 10.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 180.dp))
+                                }
+                                savedKeys[p.second]?.let {
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Key saved", color = Accent, fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
-                        Text(p.second, color = Muted, fontSize = 11.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 150.dp))
+                        Icon(ChevronIcon, null, tint = Muted,
+                            modifier = Modifier.size(18.dp))
                     }
                 }
             selected?.let { p ->
@@ -2248,12 +2275,31 @@ private fun ProviderSheet(onDismiss: () -> Unit) {
             Text("ChatGPT, Copilot and xAI sign in through your browser.",
                 color = Muted, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(vertical = 4.dp))
-            listOf("chatgpt" to "ChatGPT", "copilot" to "Copilot",
-                "xai" to "xAI").forEach { (pid, label) ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            listOf(Triple("chatgpt", "ChatGPT", "OpenAI subscription"),
+                Triple("copilot", "Copilot", "GitHub subscription"),
+                Triple("xai", "xAI", "Grok subscription"))
+                .forEachIndexed { idx, (pid, label, sub) ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                    .clip(RoundedCornerShape(16.dp)).background(Surface)
+                    .border(1.dp, Line, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, color = Ink, modifier = Modifier.weight(1f))
-                    SecondaryButton("Connect") {
+                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp))
+                        .background(SubjectColors[idx].copy(alpha = 0.13f)),
+                        contentAlignment = Alignment.Center) {
+                        Text(label.take(1), color = SubjectColors[idx],
+                            fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(label, color = Ink,
+                            style = MaterialTheme.typography.titleMedium)
+                        Text(sub, color = Muted,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    Box(Modifier.width(96.dp).height(40.dp)
+                        .clip(RoundedCornerShape(12.dp)).background(Ink)
+                        .clickable {
                         scope.launch {
                             oauthNote = "Starting $label sign-in…"
                             val result = withContext(Dispatchers.IO) {
@@ -2283,6 +2329,9 @@ private fun ProviderSheet(onDismiss: () -> Unit) {
                                 oauthNote = "$label sign-in isn't available here yet."
                             }
                         }
+                        }, contentAlignment = Alignment.Center) {
+                        Text("Connect", color = Bg, fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
