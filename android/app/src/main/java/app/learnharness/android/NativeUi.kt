@@ -140,6 +140,7 @@ private fun FloatingCircle(icon: androidx.compose.ui.graphics.vector.ImageVector
 }
 
 enum class Screen { CHAT, WEB }
+enum class Tab { CHAT, FEED, IDEAS, GOALS }
 
 /** Mic glyph (not in material-icons-core; avoids the extended artifact). */
 private val MicIcon: ImageVector = ImageVector.Builder(
@@ -182,6 +183,7 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
     var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var screen by remember { mutableStateOf(Screen.CHAT) }
+    var tab by remember { mutableStateOf(Tab.CHAT) }
     var webPath by remember { mutableStateOf("/") }
     var preview by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -344,12 +346,37 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                     onWeb = {
                         scope.launch { drawer.close() }; showSettings = true
                     },
+                    onSpace = { path ->
+                        scope.launch { drawer.close() }; webPath = path; screen = Screen.WEB
+                    },
                 )
             }
         },
     ) {
         Scaffold(
             containerColor = Bg,
+            bottomBar = {
+                if (screen == Screen.CHAT) Row(
+                    Modifier.fillMaxWidth().background(Bg).navigationBarsPadding()
+                        .padding(horizontal = 24.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    listOf(
+                        Tab.CHAT to Icons.Filled.Home,
+                        Tab.FEED to Icons.Filled.List,
+                        Tab.IDEAS to Icons.Filled.Star,
+                        Tab.GOALS to Icons.Filled.CheckCircle,
+                    ).forEach { (t, icon) ->
+                        Box(Modifier.size(52.dp).clip(CircleShape)
+                            .background(if (tab == t) Surface else Color.Transparent)
+                            .clickable { tab = t },
+                            contentAlignment = Alignment.Center) {
+                            Icon(icon, t.name, tint = if (tab == t) Ink else Muted,
+                                modifier = Modifier.size(26.dp))
+                        }
+                    }
+                }
+            },
             topBar = {
                 // Muse anatomy: no app-bar background; floating circles +
                 // centered avatar/title chip overlapping the stream.
@@ -408,6 +435,9 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
             Box(Modifier.padding(pad).fillMaxSize()) {
                 if (screen == Screen.WEB) {
                     webFallback(webPath)
+                } else if (tab != Tab.CHAT) {
+                    TabScreen(tab, sessions,
+                        onTopic = { composerText = it; tab = Tab.CHAT })
                 } else {
                     Column(Modifier.fillMaxSize()) {
                         ChatStream(
@@ -454,6 +484,8 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
     if (showSettings) SettingsSheet(
         onDismiss = { showSettings = false },
         onProviders = { showSettings = false; showProviders = true },
+        onModels = { showSettings = false; showModels = true },
+        modelLabel = modelLabel,
         onShareLogs = onShareLogs, onExit = onExit)
 }
 
@@ -463,10 +495,11 @@ private fun DrawerContent(
     sessions: List<Session>, currentId: String?,
     onPick: (Session) -> Unit, onNew: (String) -> Unit,
     onProviders: () -> Unit, onWeb: (String) -> Unit,
+    onSpace: (String) -> Unit = {},
 ) {
     var query by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf("teach") }
-    Column(Modifier.fillMaxHeight().statusBarsPadding()
+    Column(Modifier.fillMaxHeight().statusBarsPadding().verticalScroll(rememberScrollState())
         .padding(horizontal = 16.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Logo(44.dp)
@@ -519,7 +552,7 @@ private fun DrawerContent(
         val filtered = sessions.filter {
             query.isBlank() || it.title.contains(query, ignoreCase = true)
         }
-        LazyColumn(Modifier.weight(1f)) {
+        LazyColumn(Modifier.heightIn(max = 320.dp)) {
             items(filtered, key = { it.id }) { s ->
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 60.dp)
@@ -551,6 +584,45 @@ private fun DrawerContent(
                     if (s.busy) CircularProgressIndicator(
                         Modifier.size(16.dp), color = Accent, strokeWidth = 2.dp)
                 }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("SPACES", color = Muted, style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(25.dp))
+            .background(Surface).padding(vertical = 6.dp)) {
+            listOf(
+                Triple(Icons.Filled.Star, "Flashcards", "/"),
+                Triple(Icons.Filled.Edit, "Drawing pad", "/"),
+                Triple(Icons.Filled.List, "Coding questions", "/"),
+                Triple(Icons.Filled.Share, "Knowledge graph", "/"),
+            ).forEach { (icon, label, path) ->
+                Row(Modifier.fillMaxWidth().height(52.dp).clickable { onSpace(path) }
+                    .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon, null, tint = Muted, modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Text(label, color = Ink, style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.weight(1f))
+                    Icon(Icons.Filled.KeyboardArrowRight, null, tint = Muted)
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("CONNECTORS", color = Muted, style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(25.dp))
+            .background(Surface).padding(vertical = 6.dp)) {
+            Row(Modifier.fillMaxWidth().height(52.dp).clickable { onProviders() }
+                .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Lock, null, tint = Muted, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Providers / API keys", color = Ink,
+                        style = MaterialTheme.typography.bodyLarge)
+                    Text("Model connectors for lessons", color = Muted,
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                Icon(Icons.Filled.KeyboardArrowRight, null, tint = Muted)
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -834,21 +906,6 @@ private fun Composer(enabled: Boolean, text: String, onTextChange: (String) -> U
                 }
             }
         }
-        Row(Modifier.padding(top = 6.dp, start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.clip(RoundedCornerShape(18.dp)).background(Surface)
-                    .clickable { onModel() }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(modelLabel ?: "Pick model", color = Ink,
-                    style = MaterialTheme.typography.labelMedium, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 220.dp))
-                Icon(Icons.Filled.ArrowDropDown, null, tint = Muted,
-                    modifier = Modifier.size(18.dp))
-            }
-        }
     }
 }
 
@@ -987,6 +1044,85 @@ private fun ProviderSheet(onDismiss: () -> Unit) {
     }
 }
 
+@Composable
+private fun TabScreen(tab: Tab, sessions: List<Session>, onTopic: (String) -> Unit) {
+    val title = when (tab) { Tab.FEED -> "Feed"; Tab.IDEAS -> "Ideas";
+        Tab.GOALS -> "Goals"; Tab.CHAT -> "" }
+    val sub = when (tab) {
+        Tab.FEED -> "Daily lessons picked for you"
+        Tab.IDEAS -> "Things worth learning next"
+        Tab.GOALS -> "What you're working toward"
+        Tab.CHAT -> "" }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        .padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(title, color = Ink, style = MaterialTheme.typography.headlineMedium)
+        Text(sub, color = Muted, style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(vertical = 6.dp))
+        Spacer(Modifier.height(12.dp))
+        when (tab) {
+            Tab.FEED -> listOf(
+                "Negative numbers, finally" to "5 min · Teach",
+                "Photosynthesis in plain words" to "7 min · Teach",
+                "Fractions quiz" to "10 questions · Practice",
+                "How the internet works" to "6 min · Teach",
+            ).forEach { (t, meta) ->
+                Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)
+                    .clip(RoundedCornerShape(25.dp)).background(Surface)
+                    .clickable { onTopic("Teach me: $t") }
+                    .padding(horizontal = 18.dp, vertical = 16.dp)) {
+                    Text(t, color = Ink, style = MaterialTheme.typography.titleMedium)
+                    Text(meta, color = Muted, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 4.dp))
+                }
+            }
+            Tab.IDEAS -> listOf(
+                "Build a tiny calculator" to "Project · coding questions space",
+                "Map your knowledge graph" to "See how topics connect",
+                "Flashcard deck: sign rules" to "Spaced repetition",
+                "Draw the water cycle" to "Drawing pad space",
+            ).forEach { (t, meta) ->
+                Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)
+                    .clip(RoundedCornerShape(25.dp)).background(Surface)
+                    .clickable { onTopic("Help me start: $t") }
+                    .padding(horizontal = 18.dp, vertical = 16.dp)) {
+                    Text(t, color = Ink, style = MaterialTheme.typography.titleMedium)
+                    Text(meta, color = Muted, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 4.dp))
+                }
+            }
+            Tab.GOALS -> {
+                listOf(
+                    "Master signed arithmetic" to 0.7f,
+                    "Biology basics" to 0.35f,
+                    "Fractions fluency" to 0.5f,
+                ).forEach { (t, frac) ->
+                    Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)
+                        .clip(RoundedCornerShape(25.dp)).background(Surface)
+                        .padding(horizontal = 18.dp, vertical = 16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(t, color = Ink,
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f))
+                            Text("${(frac * 100).toInt()}%", color = Accent,
+                                style = MaterialTheme.typography.labelLarge)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        LinearProgressIndicator(progress = { frac },
+                            modifier = Modifier.fillMaxWidth().height(8.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                            color = Accent, trackColor = Surface2)
+                    }
+                }
+                Text("${sessions.size} sessions so far · keep the streak going",
+                    color = Muted, style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 14.dp, start = 4.dp))
+            }
+            Tab.CHAT -> {}
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
 // ---- UI-first mock seed (owner: UI before engine) ----
 private fun mockSessions() = listOf(
     Session("m1", "Negative numbers, finally", "teach", "", false, true, "gemini-flash"),
@@ -1012,6 +1148,7 @@ private fun mockMessages() = listOf(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsSheet(onDismiss: () -> Unit, onProviders: () -> Unit,
+                          onModels: () -> Unit = {}, modelLabel: String? = null,
                           onShareLogs: () -> Unit, onExit: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Bg,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
@@ -1042,7 +1179,7 @@ private fun SettingsSheet(onDismiss: () -> Unit, onProviders: () -> Unit,
             }
             group(listOf(
                 Triple(Icons.Filled.Lock, "Providers / API keys", onProviders),
-                Triple(Icons.Filled.Star, "Models", onProviders),
+                Triple(Icons.Filled.Star, "Model: ${modelLabel ?: "pick"}", onModels),
                 Triple(Icons.Filled.Person, "Appearance: ${ThemeState.mode}", {
                     ThemeState.mode = when (ThemeState.mode) {
                         "system" -> "light"; "light" -> "dark"; else -> "system" }
