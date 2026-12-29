@@ -442,29 +442,42 @@ private fun MessageRow(m: Msg) {
 /** Lightweight markdown: headings, bold/italic/inline-code, code fences, lists. */
 @Composable
 private fun Markdown(text: String) {
-    Column {
+    // Pre-parse into (kind, content) blocks so no composable calls hide in lambdas.
+    val blocks = remember(text) {
+        val out = mutableListOf<Pair<String, String>>()
         var inCode = false
         val code = StringBuilder()
-        fun flushCode() {
-            if (code.isNotEmpty()) {
-                CodeBlock(code.toString().trimEnd())
-                code.clear(); Spacer(Modifier.height(6.dp))
-            }
-        }
         for (line in text.lines()) {
             when {
-                line.startsWith("```") -> { if (inCode) flushCode(); inCode = !inCode }
+                line.startsWith("```") -> {
+                    if (inCode) { out.add("code" to code.toString().trimEnd()); code.clear() }
+                    inCode = !inCode
+                }
                 inCode -> code.appendLine(line)
-                line.startsWith("### ") -> MdLine(line.drop(4), 16.sp, FontWeight.Bold)
-                line.startsWith("## ") -> MdLine(line.drop(3), 18.sp, FontWeight.Bold)
-                line.startsWith("# ") -> MdLine(line.drop(2), 20.sp, FontWeight.Bold)
-                line.isBlank() -> Spacer(Modifier.height(6.dp))
+                line.startsWith("### ") -> out.add("h3" to line.drop(4))
+                line.startsWith("## ") -> out.add("h2" to line.drop(3))
+                line.startsWith("# ") -> out.add("h1" to line.drop(2))
+                line.isBlank() -> out.add("gap" to "")
                 line.trimStart().startsWith("- ") || line.trimStart().startsWith("* ") ->
-                    Row { Text("•  ", color = Muted); MdLine(line.trimStart().drop(2), 15.sp) }
-                else -> MdLine(line, 15.sp)
+                    out.add("li" to line.trimStart().drop(2))
+                else -> out.add("p" to line)
             }
         }
-        if (inCode) flushCode()
+        if (inCode && code.isNotEmpty()) out.add("code" to code.toString().trimEnd())
+        out
+    }
+    Column {
+        for ((kind, content) in blocks) {
+            when (kind) {
+                "code" -> { CodeBlock(content); Spacer(Modifier.height(6.dp)) }
+                "h1" -> MdLine(content, 20.sp, FontWeight.Bold)
+                "h2" -> MdLine(content, 18.sp, FontWeight.Bold)
+                "h3" -> MdLine(content, 16.sp, FontWeight.Bold)
+                "gap" -> Spacer(Modifier.height(6.dp))
+                "li" -> Row { Text("•  ", color = Muted); MdLine(content, 15.sp) }
+                else -> MdLine(content, 15.sp)
+            }
+        }
     }
 }
 
