@@ -3,6 +3,23 @@ package app.learnharness.android
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.Manifest
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.util.Base64
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString as ClipText
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.Canvas
@@ -164,6 +181,24 @@ private fun FloatingCircle(icon: androidx.compose.ui.graphics.vector.ImageVector
             .clickable(interactionSource = interaction, indication = null) { onClick() },
         contentAlignment = Alignment.Center,
     ) { Icon(icon, desc, tint = Ink, modifier = Modifier.size(22.dp)) }
+}
+
+/** One primary style app-wide: ink pill. Secondary: light hairline pill. */
+@Composable
+private fun PrimaryButton(text: String, enabled: Boolean = true,
+                          modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Button(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(25.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = Bg,
+            disabledContainerColor = Surface2, disabledContentColor = Muted),
+        modifier = modifier.height(50.dp)) { Text(text) }
+}
+@Composable
+private fun SecondaryButton(text: String, enabled: Boolean = true,
+                            modifier: Modifier = Modifier, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(25.dp),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = Ink),
+        border = androidx.compose.foundation.BorderStroke(0.5.dp, Muted.copy(alpha = 0.45f)),
+        modifier = modifier.height(50.dp)) { Text(text) }
 }
 
 enum class Screen { CHAT, SPACE, GRAPH }
@@ -406,6 +441,8 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
     // null = unknown yet; false = no model configured -> mock lesson
     // intercept (owner: mock stays until he says remove it).
     var modelConfigured by remember { mutableStateOf<Boolean?>(null) }
+    var coverage by remember { mutableStateOf<Float?>(null) }
+    var sendJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
 
     suspend fun refreshSessions() {
@@ -429,8 +466,21 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
         current = s; streaming = null; error = null; screen = Screen.CHAT
         modelLabel = s.modelId
         runCatching {
-            withContext(Dispatchers.IO) { parseHistory(Api.get("/api/chats/${s.id}")) }
-        }.onSuccess { messages = it }
+            withContext(Dispatchers.IO) {
+                val root = Api.get("/api/chats/${s.id}")
+                val cov = root.optJSONObject("coverage")
+                val frac = cov?.let {
+                    when {
+                        it.has("ratio") -> it.optDouble("ratio").toFloat()
+                        it.has("percent") -> (it.optDouble("percent") / 100).toFloat()
+                        it.optInt("total") > 0 ->
+                            it.optInt("covered").toFloat() / it.optInt("total")
+                        else -> null
+                    }
+                }
+                parseHistory(root) to frac
+            }
+        }.onSuccess { (msgs, frac) -> messages = msgs; coverage = frac }
             .onFailure { error = "Couldn't load session: ${it.message}" }
     }
 
@@ -481,11 +531,15 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
         streaming = null; sending = false
     }
 
-    fun send(text: String) {
-        if (sending || text.isBlank()) return
+    fun send(text: String, attachments: List<Attach> = emptyList()) {
+        if (sending || (text.isBlank() && attachments.isEmpty())) return
         sending = true; error = null
-        messages = messages + Msg("user", text)
-        scope.launch {
+        val shown = buildString {
+            append(text)
+            attachments.forEach { append("\n[attached: ${it.name}]") }
+        }.trim()
+        messages = messages + Msg("user", shown)
+        sendJob = scope.launch {
             val configured = when {
                 preview -> false
                 modelConfigured != null -> modelConfigured!!
@@ -501,8 +555,18 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
             var attempts = 0
             var streamError: String? = null
             while (true) {
+                val input = JSONObject().put("type", "text").put("text",
+                    buildString {
+                        append(text)
+                        attachments.filter { it.text.isNotBlank() }.forEach {
+                            append("\n\n--- ${it.name} ---\n"); append(it.text) }
+                    })
+                val imgs = attachments.filter { it.base64.isNotBlank() }
+                if (imgs.isNotEmpty()) input.put("images", org.json.JSONArray(
+                    imgs.map { JSONObject().put("type", "image")
+                        .put("data", it.base64).put("mimeType", it.mime) }))
                 val code = withContext(Dispatchers.IO) {
-                    Api.streamChat(chat.id, text) { ev ->
+                    Api.streamInput(chat.id, input) { ev ->
                         when (ev.optString("type")) {
                             "message_update", "message_start", "message_end" -> {
                                 val m = ev.optJSONObject("message")
@@ -539,6 +603,57 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
             streaming = null; sending = false
             // Reconcile with server record (tool results, titles, coverage)
             openSession(chat); refreshSessions()
+        }
+    }
+
+    fun stopGenerating() {
+        val chat = current
+        if (chat != null && modelConfigured == true) scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { Api.send("/api/activity/abort", "POST",
+                    JSONObject().put("kind", "turn").put("id", chat.id)) }
+            }
+        }
+        sendJob?.cancel()
+        streaming?.let { messages = messages + it }
+        streaming = null; sending = false
+    }
+
+    fun answerQuestion(q: QuestionCard, picked: Int) {
+        val chat = current
+        if (q.toolCallId.isBlank() || chat == null || preview ||
+            modelConfigured != true) {
+            // Mock lesson answer (owner: mock stays until he says remove).
+            messages = messages + Msg("user", q.options.getOrElse(picked) { "" }) +
+                Msg("assistant",
+                    if (picked == q.correct) "Exactly. ${q.explanation}"
+                    else "Not quite. ${q.explanation}")
+            return
+        }
+        sending = true
+        val answer = JSONObject()
+            .put("kind", q.kind).put("tool", q.tool)
+            .put("questionText", q.prompt)
+            .put("options", org.json.JSONArray(q.options.mapIndexed { i, label ->
+                JSONObject().put("index", i).put("label", label) }))
+            .put("dontKnow", false)
+            .put("answers", org.json.JSONArray(listOf(
+                JSONObject().put("index", picked)
+                    .put("label", q.options.getOrElse(picked) { "" }))))
+            .put("text", q.options.getOrElse(picked) { "" })
+        sendJob = scope.launch {
+            val code = withContext(Dispatchers.IO) {
+                Api.streamAnswer(chat.id, q.toolCallId, answer) { ev ->
+                    val m = ev.optJSONObject("message")
+                    if (m != null && m.optString("role") == "assistant")
+                        parseMessage(m)?.let { streaming = it }
+                }
+            }
+            streaming?.let { messages = messages + it }
+            streaming = null; sending = false
+            if (code == 200) { openSession(chat); refreshSessions() }
+            else messages = messages + Msg("error",
+                "Answer didn't reach the lesson (HTTP $code). Try again.")
         }
     }
 
@@ -587,7 +702,7 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                     },
                     shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.height(50.dp).fillMaxWidth(0.7f),
-                ) { Text("Preview UI (mock data)", color = Ink) }
+                ) { Text("Preview lessons", color = Ink) }
                 Spacer(Modifier.height(8.dp))
                 Row {
                     TextButton(onClick = onShareLogs) { Text("Share logs", color = Muted) }
@@ -626,6 +741,25 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                     onWeb = {
                         scope.launch { drawer.close() }; showSettings = true
                     },
+                    onHome = { scope.launch { drawer.close() }
+                        screen = Screen.CHAT; tab = Tab.CHAT },
+                    onRename = { sess, title -> scope.launch {
+                        withContext(Dispatchers.IO) { runCatching {
+                            Api.send("/api/chats/${sess.id}", "PUT",
+                                JSONObject().put("title", title)) } }
+                        refreshSessions()
+                        if (current?.id == sess.id)
+                            current = current?.copy(title = title)
+                    } },
+                    onDelete = { sess, purge -> scope.launch {
+                        withContext(Dispatchers.IO) { runCatching {
+                            Api.send("/api/chats/${sess.id}?mode=" +
+                                if (purge) "purge" else "preserve",
+                                "DELETE", JSONObject()) } }
+                        if (current?.id == sess.id) {
+                            current = null; messages = emptyList() }
+                        refreshSessions()
+                    } },
                     onSpace = { path ->
                         scope.launch { drawer.close() }
                         if (path == "graph") screen = Screen.GRAPH
@@ -672,14 +806,22 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                         Modifier.align(Alignment.TopCenter),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Box(Modifier.shadow(2.dp, CircleShape)) { Logo(44.dp) }
+                        Box(Modifier.shadow(2.dp, CircleShape)
+                            .clickable { screen = Screen.CHAT; tab = Tab.CHAT }) {
+                            Logo(44.dp) }
                         Spacer(Modifier.height(4.dp))
                         Box(Modifier.shadow(1.dp, RoundedCornerShape(14.dp))
                             .clip(RoundedCornerShape(14.dp)).background(Surface)
+                            .clickable {
+                                if (screen != Screen.CHAT) screen = Screen.CHAT
+                                else scope.launch { drawer.open() }
+                            }
                             .padding(horizontal = 12.dp, vertical = 3.dp)) {
                             Text(
                                 if (screen == Screen.GRAPH) "Knowledge graph"
                                 else if (screen == Screen.SPACE) spaceName
+                                else if (tab != Tab.CHAT) tab.name.lowercase()
+                                    .replaceFirstChar { it.uppercase() }
                                 else current?.title?.takeIf { it.isNotBlank() }
                                     ?: "LearnHarness",
                                 color = Ink, maxLines = 1,
@@ -720,16 +862,30 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                         onTopic = { composerText = it; tab = Tab.CHAT })
                 } else {
                     Column(Modifier.fillMaxSize()) {
+                        current?.let { sess ->
+                            val frac = coverage ?: if (sess.messageCount > 0)
+                                (messages.size / 20f).coerceIn(0.05f, 1f) else null
+                            if (frac != null) Column(
+                                Modifier.fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)) {
+                                Text(buildString {
+                                    append(sess.kind.replaceFirstChar { it.uppercase() })
+                                    if (sess.phase.isNotBlank()) append(" · ${sess.phase}")
+                                    append(" · ${messages.size} messages")
+                                }, color = Muted, fontSize = 12.sp)
+                                LinearProgressIndicator(
+                                    progress = { frac.coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().height(5.dp)
+                                        .clip(RoundedCornerShape(3.dp)),
+                                    color = Accent, trackColor = Surface2)
+                            }
+                        }
                         ChatStream(
                             messages = messages, streaming = streaming,
                             sending = sending, modifier = Modifier.weight(1f),
                             onSuggestion = { composerText = it },
-                            onAnswer = { q, picked ->
-                                messages = messages + Msg("user", q.options[picked]) +
-                                    Msg("assistant",
-                                        if (picked == q.correct) "Exactly. ${q.explanation}"
-                                        else "Not quite. ${q.explanation}")
-                            },
+                            onAnswer = { q, picked -> answerQuestion(q, picked) },
+                            onRetry = { text -> send(text) },
                         )
                         error?.let {
                             Text(it, color = Color(0xFFFF8A80),
@@ -738,11 +894,11 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                         }
                         Composer(
                             enabled = !sending && (current != null || preview || modelConfigured == false),
+                            sending = sending,
                             text = composerText,
                             onTextChange = { composerText = it },
-                            modelLabel = modelLabel,
-                            onModel = { showModels = true },
-                            onSend = { send(it); composerText = "" },
+                            onSend = { text, atts -> send(text, atts); composerText = "" },
+                            onStop = { stopGenerating() },
                         )
                     }
                 }
@@ -776,22 +932,34 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
         modelLabel = modelLabel,
         onShareLogs = onShareLogs, onExit = onExit,
         onGraph = { showSettings = false; screen = Screen.GRAPH },
+        onCatalog = { showSettings = false; spaceName = "Plugin catalog";
+            screen = Screen.SPACE },
         onExportData = onExportData, onImportData = onImportData)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun DrawerContent(
     sessions: List<Session>, currentId: String?,
     onPick: (Session) -> Unit, onNew: (String) -> Unit,
     onProviders: () -> Unit, onWeb: (String) -> Unit,
     onSpace: (String) -> Unit = {},
+    onHome: () -> Unit = {},
+    onRename: (Session, String) -> Unit = { _, _ -> },
+    onDelete: (Session, Boolean) -> Unit = { _, _ -> },
 ) {
     var query by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf("teach") }
+    var menuFor by remember { mutableStateOf<Session?>(null) }
+    var renameFor by remember { mutableStateOf<Session?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    var deleteFor by remember { mutableStateOf<Session?>(null) }
     Column(Modifier.fillMaxHeight().statusBarsPadding().verticalScroll(rememberScrollState())
         .padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                .clickable { onHome() }.padding(vertical = 4.dp)) {
             Logo(44.dp)
             Spacer(Modifier.width(12.dp))
             Column {
@@ -855,7 +1023,8 @@ private fun DrawerContent(
                     Modifier.fillMaxWidth().heightIn(min = 60.dp)
                         .clip(RoundedCornerShape(18.dp))
                         .background(if (s.id == currentId) Surface else Color.Transparent)
-                        .clickable { onPick(s) }
+                        .combinedClickable(onClick = { onPick(s) },
+                            onLongClick = { menuFor = s })
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -893,6 +1062,8 @@ private fun DrawerContent(
                 Triple(CodingIcon, "Coding questions", "Coding questions"),
                 Triple(GraphIcon, "Knowledge graph", "graph"),
                 Triple(FeedTabIcon, "Session notes", "Session notes"),
+                Triple(CodingIcon, "Rich code blocks", "Rich code blocks"),
+                Triple(PlusOutlineIcon, "Plugin catalog", "Plugin catalog"),
             ).forEach { (icon, label, path) ->
                 Row(Modifier.fillMaxWidth().height(52.dp).clickable { onSpace(path) }
                     .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -937,12 +1108,51 @@ private fun DrawerContent(
         }
         Spacer(Modifier.navigationBarsPadding())
     }
+    menuFor?.let { sess ->
+        AlertDialog(onDismissRequest = { menuFor = null },
+            title = { Text(sess.title.ifBlank { "Untitled lesson" }) },
+            text = { Text("Rename or delete this session.") },
+            confirmButton = { TextButton(onClick = {
+                renameText = sess.title; renameFor = sess; menuFor = null
+            }) { Text("Rename") } },
+            dismissButton = { TextButton(onClick = {
+                deleteFor = sess; menuFor = null
+            }) { Text("Delete", color = Color(0xFFD32F2F)) } })
+    }
+    renameFor?.let { sess ->
+        AlertDialog(onDismissRequest = { renameFor = null },
+            title = { Text("Rename session") },
+            text = { OutlinedTextField(renameText, { renameText = it },
+                singleLine = true, shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.fillMaxWidth()) },
+            confirmButton = { TextButton(
+                enabled = renameText.isNotBlank(),
+                onClick = { onRename(sess, renameText.trim()); renameFor = null }
+            ) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { renameFor = null }) {
+                Text("Cancel") } })
+    }
+    deleteFor?.let { sess ->
+        AlertDialog(onDismissRequest = { deleteFor = null },
+            title = { Text("Delete session?") },
+            text = { Text("Keep graph keeps what you learned in the knowledge " +
+                "graph. Delete everything also removes its graph contributions.") },
+            confirmButton = { TextButton(onClick = {
+                onDelete(sess, false); deleteFor = null
+            }) { Text("Delete, keep graph") } },
+            dismissButton = { Row {
+                TextButton(onClick = { onDelete(sess, true); deleteFor = null }) {
+                    Text("Delete everything", color = Color(0xFFD32F2F)) }
+                TextButton(onClick = { deleteFor = null }) { Text("Cancel") }
+            } })
+    }
 }
 
 @Composable
 private fun ChatStream(messages: List<Msg>, streaming: Msg?, sending: Boolean,
                        modifier: Modifier, onSuggestion: (String) -> Unit = {},
-                       onAnswer: (QuestionCard, Int) -> Unit = { _, _ -> }) {
+                       onAnswer: (QuestionCard, Int) -> Unit = { _, _ -> },
+                       onRetry: (String) -> Unit = {}) {
     val state = rememberLazyListState()
     val all = if (streaming != null) messages + streaming else messages
     LaunchedEffect(all.size, streaming?.text?.length) {
@@ -988,7 +1198,7 @@ private fun ChatStream(messages: List<Msg>, streaming: Msg?, sending: Boolean,
         itemsIndexed(all) { i, m ->
             val groupStart = i == 0 || all[i - 1].role != m.role
             Box(Modifier.padding(top = if (groupStart && i > 0) 10.dp else 0.dp)) {
-                MessageRow(m, onAnswer)
+                MessageRow(m, onAnswer, onRetry)
             }
         }
         if (sending && streaming == null) item {
@@ -1001,7 +1211,23 @@ private fun ChatStream(messages: List<Msg>, streaming: Msg?, sending: Boolean,
 }
 
 @Composable
-private fun MessageRow(m: Msg, onAnswer: (QuestionCard, Int) -> Unit = { _, _ -> }) {
+@OptIn(ExperimentalFoundationApi::class)
+private fun MessageRow(m: Msg, onAnswer: (QuestionCard, Int) -> Unit = { _, _ -> },
+                       onRetry: (String) -> Unit = {}) {
+    val clipboard = LocalClipboardManager.current
+    var menu by remember { mutableStateOf(false) }
+    if (menu) AlertDialog(onDismissRequest = { menu = false },
+        title = { Text("Message") },
+        text = { Text(m.text.take(240).ifBlank { "(card)" }) },
+        confirmButton = { TextButton(onClick = {
+            clipboard.setText(ClipText(m.text)); menu = false
+        }) { Text("Copy") } },
+        dismissButton = { Row {
+            if (m.role == "user") TextButton(onClick = {
+                menu = false; onRetry(m.text.substringBefore("\n[attached:"))
+            }) { Text("Retry") }
+            TextButton(onClick = { menu = false }) { Text("Close") }
+        } })
     if (m.role == "error") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
             Column(
@@ -1024,7 +1250,9 @@ private fun MessageRow(m: Msg, onAnswer: (QuestionCard, Int) -> Unit = { _, _ ->
             Box(
                 Modifier.fillMaxWidth(0.85f)
                     .clip(RoundedCornerShape(21.dp))
-                    .background(Bubble).padding(horizontal = 16.dp, vertical = 12.dp),
+                    .background(Bubble)
+                    .combinedClickable(onClick = {}, onLongClick = { menu = true })
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
             ) { Text(m.text, color = Ink, style = MaterialTheme.typography.bodyLarge) }
         }
         return
@@ -1032,7 +1260,9 @@ private fun MessageRow(m: Msg, onAnswer: (QuestionCard, Int) -> Unit = { _, _ ->
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
     Column(
         Modifier.fillMaxWidth(0.88f).clip(RoundedCornerShape(21.dp))
-            .background(AssistantBubble).padding(horizontal = 16.dp, vertical = 12.dp),
+            .background(AssistantBubble)
+            .combinedClickable(onClick = {}, onLongClick = { menu = true })
+            .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         if (m.thinking.isNotBlank()) {
             var open by remember { mutableStateOf(false) }
@@ -1050,22 +1280,18 @@ private fun MessageRow(m: Msg, onAnswer: (QuestionCard, Int) -> Unit = { _, _ ->
                 shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.padding(12.dp)) {
-                    val isFigure = listOf("figure", "visual", "demo", "draw")
-                        .any { t.name.contains(it, ignoreCase = true) }
-                    Text(if (isFigure) "FIGURE" else t.name.uppercase(),
+                    val isFigure = t.imageData.isNotBlank() ||
+                        listOf("figure", "visual", "demo", "draw")
+                            .any { t.name.contains(it, ignoreCase = true) }
+                    Text(if (isFigure) "FIGURE" else t.name.replace('_', ' ').uppercase(),
                         color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    if (isFigure) {
-                        Box(Modifier.fillMaxWidth().height(120.dp)
-                            .clip(RoundedCornerShape(12.dp)).background(Surface2),
-                            contentAlignment = Alignment.Center) {
-                            Text("Figure renders in the lesson view",
-                                color = Muted, fontSize = 13.sp)
-                        }
-                    } else if (t.args.isNotBlank()) Text(
-                        t.args.take(1200), color = Muted, fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace, lineHeight = 16.sp,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
+                    if (isFigure) FigureView(t)
+                    else if (t.args.isNotBlank()) {
+                        val pretty = remember(t.args) { formatToolArgs(t.args) }
+                        Text(pretty, color = Muted, fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            modifier = Modifier.padding(top = 6.dp))
+                    }
                 }
             }
         }
@@ -1106,6 +1332,120 @@ private fun MessageRow(m: Msg, onAnswer: (QuestionCard, Int) -> Unit = { _, _ ->
             }
         }
     }
+    }
+}
+
+/** Tool args as readable key: value lines, never raw JSON. */
+private fun formatToolArgs(args: String): String {
+    val obj = runCatching { JSONObject(args) }.getOrNull() ?: return args.take(800)
+    if (obj.length() == 0) return ""
+    return obj.keys().asSequence().take(12).joinToString("\n") { k ->
+        val v = obj.opt(k)
+        val shown = when (v) {
+            is org.json.JSONArray -> "${v.length()} items"
+            is JSONObject -> v.keys().asSequence().joinToString(", ")
+            else -> v.toString().take(240)
+        }
+        "${k.replace('_', ' ')}: $shown"
+    }
+}
+
+/** Figure card: real image (base64) or inline SVG shapes from tool args. */
+@Composable
+private fun FigureView(t: ToolCard) {
+    val bmp = remember(t.imageData) {
+        if (t.imageData.isBlank()) null else runCatching {
+            val bytes = Base64.decode(t.imageData, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
+    }
+    val svg = remember(t.args) {
+        runCatching { JSONObject(t.args) }.getOrNull()?.let { o ->
+            listOf("svg", "markup", "html").firstNotNullOfOrNull {
+                o.optString(it).takeIf { v -> v.contains("<svg") } }
+        } ?: t.args.takeIf { it.contains("<svg") }
+    }
+    Box(Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 300.dp)
+        .clip(RoundedCornerShape(12.dp)).background(Surface2)
+        .padding(8.dp), contentAlignment = Alignment.Center) {
+        when {
+            bmp != null -> Image(bmp.asImageBitmap(), "Figure",
+                modifier = Modifier.fillMaxWidth())
+            svg != null -> SvgView(svg)
+            else -> {
+                // Mock/sample figure: draw the dot grid it describes.
+                Canvas(Modifier.fillMaxWidth().height(140.dp)) {
+                    val cols = 8; val rows = 5
+                    for (r in 0 until rows) for (c in 0 until cols) {
+                        drawCircle(
+                            if (r < 3 && c < 4) Accent else Muted.copy(alpha = 0.35f),
+                            radius = 7f,
+                            center = Offset(size.width * (c + 1) / (cols + 1),
+                                size.height * (r + 1) / (rows + 1)))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Minimal SVG renderer: rect/circle/line/polyline/polygon/path M-L-C-Z/text. */
+@Composable
+private fun SvgView(svg: String) {
+    val ink = Ink; val accent = Accent
+    Canvas(Modifier.fillMaxWidth().height(220.dp)) {
+        fun num(tag: String, attr: String): Float =
+            Regex("""$attr\s*=\s*"([-\d.]+)"""").find(tag)
+                ?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
+        val vb = Regex("""viewBox\s*=\s*"([\d.\s-]+)"""").find(svg)
+            ?.groupValues?.get(1)?.trim()?.split(Regex("\\s+"))
+            ?.mapNotNull { it.toFloatOrNull() }
+        val vw = vb?.getOrNull(2)?.takeIf { it > 0 } ?: 400f
+        val vh = vb?.getOrNull(3)?.takeIf { it > 0 } ?: 300f
+        val sc = kotlin.math.min(size.width / vw, size.height / vh)
+        fun x(v: Float) = v * sc
+        fun y(v: Float) = v * sc
+        Regex("""<(rect|circle|line|polyline|polygon|path)\b[^>]*>""")
+            .findAll(svg).forEach { m ->
+                val tag = m.value
+                val fill = tag.contains("fill=\"none\"").not()
+                when (m.groupValues[1]) {
+                    "rect" -> drawRect(if (fill) accent.copy(alpha = 0.5f) else ink,
+                        topLeft = Offset(x(num(tag, "x")), y(num(tag, "y"))),
+                        size = androidx.compose.ui.geometry.Size(
+                            x(num(tag, "width")), y(num(tag, "height"))),
+                        style = if (fill) androidx.compose.ui.graphics.drawscope.Fill
+                            else Stroke(2f))
+                    "circle" -> drawCircle(if (fill) accent else ink,
+                        radius = x(num(tag, "r")).coerceAtLeast(2f),
+                        center = Offset(x(num(tag, "cx")), y(num(tag, "cy"))),
+                        style = if (fill) androidx.compose.ui.graphics.drawscope.Fill
+                            else Stroke(2f))
+                    "line" -> drawLine(ink,
+                        Offset(x(num(tag, "x1")), y(num(tag, "y1"))),
+                        Offset(x(num(tag, "x2")), y(num(tag, "y2"))),
+                        strokeWidth = 2f, cap = StrokeCap.Round)
+                    "polyline", "polygon" -> {
+                        val pts = Regex("""points\s*=\s*"([^"]+)"""").find(tag)
+                            ?.groupValues?.get(1)?.trim()?.split(Regex("[\\s,]+"))
+                            ?.mapNotNull { it.toFloatOrNull() } ?: emptyList()
+                        for (i in 0 until pts.size - 3 step 2)
+                            drawLine(accent, Offset(x(pts[i]), y(pts[i + 1])),
+                                Offset(x(pts[i + 2]), y(pts[i + 3])),
+                                strokeWidth = 2.5f, cap = StrokeCap.Round)
+                    }
+                    "path" -> {
+                        val d = Regex("""\bd\s*=\s*"([^"]+)"""").find(tag)
+                            ?.groupValues?.get(1) ?: ""
+                        val nums = Regex("""-?\d+\.?\d*""").findAll(d)
+                            .map { it.value.toFloat() }.toList()
+                        for (i in 0 until nums.size - 3 step 2)
+                            drawLine(ink, Offset(x(nums[i]), y(nums[i + 1])),
+                                Offset(x(nums[i + 2]), y(nums[i + 3])),
+                                strokeWidth = 2f, cap = StrokeCap.Round)
+                    }
+                }
+            }
     }
 }
 
@@ -1202,26 +1542,150 @@ private fun inlineMd(s: String): AnnotatedString = buildAnnotatedString {
     }
 }
 
+data class Attach(val name: String, val mime: String,
+                  val base64: String = "", val text: String = "")
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Composer(enabled: Boolean, text: String, onTextChange: (String) -> Unit,
-                     modelLabel: String?,
-                     onModel: () -> Unit, onSend: (String) -> Unit) {
+private fun Composer(enabled: Boolean, sending: Boolean = false, text: String,
+                     onTextChange: (String) -> Unit,
+                     onSend: (String, List<Attach>) -> Unit,
+                     onStop: () -> Unit = {}) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var attachMenu by remember { mutableStateOf(false) }
+    var attachments by remember { mutableStateOf<List<Attach>>(emptyList()) }
+    var listening by remember { mutableStateOf(false) }
+    var micNote by remember { mutableStateOf<String?>(null) }
+
+    fun addUri(uri: Uri, fallbackName: String) {
+        scope.launch {
+            val a = withContext(Dispatchers.IO) {
+                runCatching {
+                    val mime = ctx.contentResolver.getType(uri) ?: "application/octet-stream"
+                    val bytes = ctx.contentResolver.openInputStream(uri)?.readBytes()
+                        ?: ByteArray(0)
+                    val name = uri.lastPathSegment?.substringAfterLast('/') ?: fallbackName
+                    when {
+                        mime.startsWith("image/") -> Attach(name, mime,
+                            base64 = Base64.encodeToString(bytes, Base64.NO_WRAP))
+                        bytes.size <= 200_000 -> Attach(name, mime,
+                            text = bytes.toString(Charsets.UTF_8))
+                        else -> Attach(name, mime,
+                            text = "(file too large to inline: ${bytes.size} bytes)")
+                    }
+                }.getOrNull()
+            }
+            if (a != null) attachments = attachments + a
+            else micNote = "Couldn't read that file."
+        }
+    }
+    val photoLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) addUri(uri, "photo.jpg") }
+    val fileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) addUri(uri, "file") }
+    val cameraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicturePreview()) { bmp ->
+        if (bmp != null) {
+            val out = java.io.ByteArrayOutputStream()
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+            attachments = attachments + Attach("camera.jpg", "image/jpeg",
+                base64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
+        }
+    }
+    fun startDictation() {
+        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
+            micNote = "Dictation isn't available on this device."; return
+        }
+        val rec = SpeechRecognizer.createSpeechRecognizer(ctx)
+        rec.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(p: Bundle?) { listening = true }
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(v: Float) {}
+            override fun onBufferReceived(b: ByteArray?) {}
+            override fun onEndOfSpeech() { listening = false }
+            override fun onError(e: Int) {
+                listening = false
+                micNote = if (e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
+                    "Microphone permission needed for dictation."
+                    else "Dictation stopped — try again."
+                rec.destroy()
+            }
+            override fun onResults(r: Bundle?) {
+                listening = false
+                val said = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull().orEmpty()
+                if (said.isNotBlank())
+                    onTextChange(if (text.isBlank()) said else "$text $said")
+                rec.destroy()
+            }
+            override fun onPartialResults(r: Bundle?) {
+                val said = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull().orEmpty()
+                if (said.isNotBlank()) onTextChange(said)
+            }
+            override fun onEvent(t: Int, p: Bundle?) {}
+        })
+        rec.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        })
+    }
+    val micPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startDictation()
+        else micNote = "Microphone permission needed for dictation."
+    }
+
     Column(
         Modifier.fillMaxWidth().imePadding().navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
+        micNote?.let { Text(it, color = Muted, fontSize = 12.sp,
+            modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)) }
+        if (attachments.isNotEmpty()) Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                .padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            attachments.forEach { a ->
+                Row(Modifier.clip(RoundedCornerShape(16.dp)).background(Surface2)
+                    .clickable { attachments = attachments - a }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(a.name.take(28), color = Ink, fontSize = 12.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Text("×", color = Muted, fontSize = 14.sp)
+                }
+            }
+        }
         Row(
             Modifier.fillMaxWidth().heightIn(min = 57.dp).shadow(2.dp, RoundedCornerShape(29.dp)).clip(RoundedCornerShape(29.dp))
                 .background(Surface).border(0.5.dp, Surface2, RoundedCornerShape(29.dp)).padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
-            IconButton(onClick = {}, modifier = Modifier.size(48.dp)) {
-                Icon(PlusOutlineIcon, "Attach", tint = Muted)
+            Box {
+                IconButton(onClick = { attachMenu = true }, modifier = Modifier.size(48.dp)) {
+                    Icon(PlusOutlineIcon, "Attach", tint = Muted)
+                }
+                DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
+                    DropdownMenuItem(text = { Text("Camera") }, onClick = {
+                        attachMenu = false; cameraLauncher.launch(null) })
+                    DropdownMenuItem(text = { Text("Photos") }, onClick = {
+                        attachMenu = false
+                        photoLauncher.launch(
+                            androidx.activity.result.PickVisualMediaRequest(
+                                ActivityResultContracts.PickVisualMedia.ImageOnly)) })
+                    DropdownMenuItem(text = { Text("Files") }, onClick = {
+                        attachMenu = false; fileLauncher.launch(arrayOf("*/*")) })
+                }
             }
             TextField(
                 value = text, onValueChange = onTextChange,
-                placeholder = { Text("Message", color = Muted, style = MaterialTheme.typography.bodyLarge) },
+                placeholder = { Text(if (listening) "Listening…" else "Message",
+                    color = Muted, style = MaterialTheme.typography.bodyLarge) },
                 textStyle = MaterialTheme.typography.bodyLarge,
                 enabled = enabled, maxLines = 6, modifier = Modifier.weight(1f),
                 colors = TextFieldDefaults.colors(
@@ -1235,13 +1699,29 @@ private fun Composer(enabled: Boolean, text: String, onTextChange: (String) -> U
                     focusedTextColor = Ink, unfocusedTextColor = Ink,
                 ),
             )
-            if (text.isBlank()) {
-                IconButton(onClick = {}, modifier = Modifier.size(48.dp)) {
-                    Icon(MicOutlineIcon, "Dictate", tint = Muted)
+            when {
+                sending -> IconButton(onClick = onStop, modifier = Modifier.size(48.dp)) {
+                    Box(Modifier.size(36.dp).clip(CircleShape).background(Ink),
+                        contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(12.dp).clip(RoundedCornerShape(2.dp))
+                            .background(Bg))
+                    }
                 }
-            } else {
-                IconButton(
-                    onClick = { onSend(text.trim()) },
+                text.isBlank() && attachments.isEmpty() -> IconButton(
+                    onClick = {
+                        if (androidx.core.content.ContextCompat.checkSelfPermission(
+                                ctx, Manifest.permission.RECORD_AUDIO) ==
+                            android.content.pm.PackageManager.PERMISSION_GRANTED)
+                            startDictation()
+                        else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }, modifier = Modifier.size(48.dp)) {
+                    Icon(MicOutlineIcon, "Dictate",
+                        tint = if (listening) Accent else Muted)
+                }
+                else -> IconButton(
+                    onClick = {
+                        onSend(text.trim(), attachments); attachments = emptyList()
+                    },
                     enabled = enabled, modifier = Modifier.size(48.dp),
                 ) {
                     Box(Modifier.size(36.dp).clip(CircleShape).background(Accent),
@@ -1260,6 +1740,9 @@ private fun Composer(enabled: Boolean, text: String, onTextChange: (String) -> U
 private fun ModelSheet(onDismiss: () -> Unit, onPick: (String, String) -> Unit) {
     var models by remember { mutableStateOf<List<Triple<String, String, String>>>(emptyList()) }
     var query by remember { mutableStateOf("") }
+    var slot by remember { mutableStateOf("session") }
+    var note by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
         runCatching {
             withContext(Dispatchers.IO) {
@@ -1270,17 +1753,31 @@ private fun ModelSheet(onDismiss: () -> Unit, onPick: (String, String) -> Unit) 
                 }
             }
         }.onSuccess { models = it }
-            .onFailure {
-                models = listOf(
-                    Triple("google", "gemini-flash", "Gemini Flash"),
-                    Triple("custom", "9router/auto", "9router (custom)"),
-                    Triple("anthropic", "claude-sonnet", "Claude Sonnet"))
-            }
+            .onFailure { note = "Couldn't load models — server offline." }
     }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Bg,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
         Column(Modifier.padding(horizontal = 16.dp).fillMaxHeight(0.85f)) {
             Text("Model", color = Ink, style = MaterialTheme.typography.titleLarge)
+            Text("Pick for this session, or set a Strong / Cheap / Vision slot.",
+                color = Muted, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(vertical = 6.dp))
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(25.dp))
+                .background(Surface).padding(4.dp)) {
+                listOf("session" to "Session", "strong" to "Strong",
+                    "cheap" to "Cheap", "vision" to "Vision").forEach { (k, label) ->
+                    Box(Modifier.weight(1f).height(38.dp)
+                        .clip(RoundedCornerShape(19.dp))
+                        .background(if (slot == k) Surface2 else Color.Transparent)
+                        .clickable { slot = k },
+                        contentAlignment = Alignment.Center) {
+                        Text(label, color = if (slot == k) Ink else Muted,
+                            style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+            note?.let { Text(it, color = Muted,
+                modifier = Modifier.padding(vertical = 8.dp)) }
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(query, { query = it }, singleLine = true,
                 placeholder = { Text("Search models", color = Muted) },
@@ -1294,8 +1791,24 @@ private fun ModelSheet(onDismiss: () -> Unit, onPick: (String, String) -> Unit) 
                         it.third.contains(query, true) || it.first.contains(query, true)
                 }) { (provider, id, name) ->
                     Column(
-                        Modifier.fillMaxWidth().clickable { onPick(provider, id) }
-                            .padding(vertical = 12.dp),
+                        Modifier.fillMaxWidth().clickable {
+                            if (slot == "session") onPick(provider, id)
+                            else scope.launch {
+                                val ok = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val cur = Api.get("/api/settings")
+                                            .optJSONObject("settings")
+                                            ?.optJSONObject("models") ?: JSONObject()
+                                        cur.put(slot, JSONObject()
+                                            .put("provider", provider).put("id", id))
+                                        Api.send("/api/settings/models", "PUT", cur).first == 200
+                                    }.getOrDefault(false)
+                                }
+                                note = if (ok) "${slot.replaceFirstChar { it.uppercase() }} slot set to $id."
+                                    else "Couldn't save the $slot slot."
+                                if (ok && slot == "strong") onPick(provider, id)
+                            }
+                        }.padding(vertical = 12.dp),
                     ) {
                         Text(name.ifBlank { id }, color = Ink, fontSize = 15.sp)
                         Text("$provider · $id", color = Muted, fontSize = 12.sp)
@@ -1319,23 +1832,33 @@ private fun ProviderSheet(onDismiss: () -> Unit) {
     var manualModels by remember { mutableStateOf("") }
     var discovered by remember { mutableStateOf<List<String>>(emptyList()) }
     var msg by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) {
+    var savedKeys by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var oauthNote by remember { mutableStateOf<String?>(null) }
+    val ctx = LocalContext.current
+    suspend fun loadProviders() {
         runCatching {
             withContext(Dispatchers.IO) {
-                val arr = Api.get("/api/keys").optJSONArray("providers")
-                (0 until (arr?.length() ?: 0)).map { i ->
+                val root = Api.get("/api/keys")
+                val arr = root.optJSONArray("providers")
+                val provs = (0 until (arr?.length() ?: 0)).map { i ->
                     val o = arr!!.getJSONObject(i)
                     o.optString("label", o.optString("id")) to o.optString("envVar")
                 }
+                val keys = root.optJSONArray("keys")
+                val saved = mutableMapOf<String, String>()
+                for (i in 0 until (keys?.length() ?: 0)) {
+                    val o = keys!!.getJSONObject(i)
+                    val id = o.optString("id", o.optString("envVar"))
+                    val masked = o.optString("masked", o.optString("preview"))
+                    if (o.optBoolean("present") || masked.isNotBlank())
+                        saved[id] = masked.ifBlank { "saved" }
+                }
+                provs to saved
             }
-        }.onSuccess { providers = it }
-            .onFailure {
-                providers = listOf("Custom endpoint" to "CUSTOM_OPENAI_API_KEY",
-                    "Google" to "GOOGLE_API_KEY", "Anthropic" to "ANTHROPIC_API_KEY",
-                    "OpenAI" to "OPENAI_API_KEY", "DeepSeek" to "DEEPSEEK_API_KEY")
-                msg = "Preview data — server offline (${it.message})"
-            }
+        }.onSuccess { (provs, saved) -> providers = provs; savedKeys = saved }
+            .onFailure { msg = "Couldn't load providers — server offline." }
     }
+    LaunchedEffect(Unit) { loadProviders() }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Bg,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
         Column(
@@ -1354,22 +1877,25 @@ private fun ProviderSheet(onDismiss: () -> Unit) {
             // server discovers GET <base>/models).
             Text("Custom endpoint", color = Ink,
                 style = MaterialTheme.typography.titleMedium)
-            Text("Complete base URL (no /v1 appended). Key optional.",
+            Text("Your OpenAI-compatible server address. Key optional.",
                 color = Muted, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(vertical = 4.dp))
             OutlinedTextField(baseUrl, { baseUrl = it }, singleLine = true,
                 label = { Text("Base URL") },
                 placeholder = { Text("https://…/v1", color = Muted) },
+                shape = RoundedCornerShape(24.dp),
                 modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(customKey, { customKey = it }, singleLine = true,
                 label = { Text("API key (optional)") },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                shape = RoundedCornerShape(24.dp),
                 modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(manualModels, { manualModels = it }, singleLine = true,
                 label = { Text("Manual model IDs (comma-separated, optional)") },
+                shape = RoundedCornerShape(24.dp),
                 modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(10.dp))
             Button(onClick = {
@@ -1402,12 +1928,34 @@ private fun ProviderSheet(onDismiss: () -> Unit) {
                         } else msg = body.optString("error", "Connect failed (HTTP $code)")
                     }.onFailure { msg = "Preview/offline — endpoint not saved (${it.message})" }
                 }
-            }, enabled = baseUrl.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+            }, enabled = baseUrl.isNotBlank(), modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = Bg),
+                shape = RoundedCornerShape(25.dp)) {
                 Text("Discover models & save")
             }
-            discovered.take(12).forEach {
-                Text("· $it", color = Muted, fontSize = 13.sp,
-                    modifier = Modifier.padding(top = 4.dp))
+            discovered.take(12).forEach { modelId ->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .clickable {
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val cur = Api.get("/api/settings")
+                                        .optJSONObject("settings")
+                                        ?.optJSONObject("models") ?: JSONObject()
+                                    cur.put("strong", JSONObject()
+                                        .put("provider", "custom").put("id", modelId))
+                                    Api.send("/api/settings/models", "PUT", cur).first == 200
+                                }.getOrDefault(false)
+                            }
+                            msg = if (ok) "Strong slot set to $modelId."
+                                else "Couldn't set $modelId as Strong — pick it in Settings → Model."
+                        }
+                    }.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(modelId, color = Ink, fontSize = 13.sp,
+                        modifier = Modifier.weight(1f))
+                    Text("Use as Strong", color = Accent, fontSize = 12.sp)
+                }
             }
             Spacer(Modifier.height(16.dp))
             Text("Built-in providers", color = Ink,
@@ -1421,7 +1969,12 @@ private fun ProviderSheet(onDismiss: () -> Unit) {
                             .clickable { selected = p }.padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(p.first, color = Ink, modifier = Modifier.weight(1f))
+                        Column(Modifier.weight(1f)) {
+                            Text(p.first, color = Ink)
+                            savedKeys[p.second]?.let {
+                                Text("Key saved · $it", color = Accent, fontSize = 11.sp)
+                            }
+                        }
                         Text(p.second, color = Muted, fontSize = 11.sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.widthIn(max = 150.dp))
@@ -1434,6 +1987,7 @@ private fun ProviderSheet(onDismiss: () -> Unit) {
                     label = { Text("${p.first} API key") },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(10.dp))
@@ -1446,12 +2000,76 @@ private fun ProviderSheet(onDismiss: () -> Unit) {
                             }
                             msg = if (code == 200) "Saved. Pick a model in Settings → Model."
                                   else body.optString("error", "Save failed (HTTP $code)")
-                            if (code == 200) key = ""
+                            if (code == 200) { key = ""; loadProviders() }
                         }
                     },
                     enabled = key.isNotBlank(), modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = Bg),
+                    shape = RoundedCornerShape(25.dp),
                 ) { Text("Save key") }
+                if (savedKeys.containsKey(p.second)) {
+                    Spacer(Modifier.height(8.dp))
+                    SecondaryButton("Remove saved key",
+                        modifier = Modifier.fillMaxWidth()) {
+                        scope.launch {
+                            val code = withContext(Dispatchers.IO) {
+                                Api.send("/api/keys/${p.second}", "DELETE",
+                                    JSONObject()).first
+                            }
+                            msg = if (code == 200) "Key removed."
+                                else "Couldn't remove key (HTTP $code)."
+                            loadProviders()
+                        }
+                    }
+                }
             }
+            Spacer(Modifier.height(16.dp))
+            Text("Subscription sign-in", color = Ink,
+                style = MaterialTheme.typography.titleMedium)
+            Text("ChatGPT, Copilot and xAI sign in through your browser.",
+                color = Muted, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(vertical = 4.dp))
+            listOf("chatgpt" to "ChatGPT", "copilot" to "Copilot",
+                "xai" to "xAI").forEach { (pid, label) ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, color = Ink, modifier = Modifier.weight(1f))
+                    SecondaryButton("Connect") {
+                        scope.launch {
+                            oauthNote = "Starting $label sign-in…"
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    Api.send("/api/subscriptions", "POST",
+                                        JSONObject().put("providerId", pid)
+                                            .put("op", "login"),
+                                        mapOf("x-learnharness-subscriptions" to "1"))
+                                }
+                            }
+                            result.onSuccess { (code, body) ->
+                                val url = listOf("url", "authUrl", "browserUrl")
+                                    .firstNotNullOfOrNull {
+                                        body.optString(it).takeIf { v -> v.startsWith("http") } }
+                                when {
+                                    url != null -> {
+                                        ctx.startActivity(Intent(Intent.ACTION_VIEW,
+                                            Uri.parse(url)))
+                                        oauthNote = "Finish $label sign-in in your browser, then reopen Providers."
+                                    }
+                                    code == 200 -> oauthNote =
+                                        "$label sign-in started — check your browser."
+                                    else -> oauthNote = body.optString("error",
+                                        "$label sign-in isn't available here yet (HTTP $code).")
+                                }
+                            }.onFailure {
+                                oauthNote = "$label sign-in isn't available here yet."
+                            }
+                        }
+                    }
+                }
+            }
+            oauthNote?.let { Text(it, color = Muted,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(vertical = 6.dp)) }
             msg?.let { Text(it, color = Accent, modifier = Modifier.padding(vertical = 10.dp)) }
             Spacer(Modifier.height(24.dp))
         }
@@ -1477,7 +2095,6 @@ private fun TabScreen(tab: Tab, sessions: List<Session>, onTopic: (String) -> Un
         Tab.CHAT -> "" }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
         .padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text(title, color = Ink, style = MaterialTheme.typography.headlineMedium)
         Text(sub, color = Muted, style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(vertical = 6.dp))
         if (sessions.isEmpty()) Text("Sample topics — your lessons replace these.",
@@ -1544,6 +2161,7 @@ private fun TabScreen(tab: Tab, sessions: List<Session>, onTopic: (String) -> Un
                 )).forEach { (t, frac) ->
                     Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)
                         .clip(RoundedCornerShape(25.dp)).background(Surface)
+                        .clickable { onTopic("Help me progress on: $t") }
                         .padding(horizontal = 18.dp, vertical = 16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(t, color = Ink,
@@ -1579,6 +2197,8 @@ private fun SpaceScreen(name: String, onStart: (String) -> Unit) {
         "Drawing pad" -> "Sketch freely — strokes live only on this screen."
         "Coding questions" -> "Sample problems — mock checker until plugin data lands."
         "Session notes" -> "Notes saved on this device."
+        "Rich code blocks" -> "Code from lessons, highlighted and copyable."
+        "Plugin catalog" -> "Browse community plugins."
         else -> "Interactive learning space."
     }) }
     LaunchedEffect(name) {
@@ -1588,7 +2208,6 @@ private fun SpaceScreen(name: String, onStart: (String) -> Unit) {
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
         .padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text(name, color = Ink, style = MaterialTheme.typography.headlineMedium)
         Text(pluginNote, color = Muted, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(vertical = 6.dp))
         Spacer(Modifier.height(12.dp))
@@ -1597,6 +2216,8 @@ private fun SpaceScreen(name: String, onStart: (String) -> Unit) {
             "Drawing pad" -> DrawingSpace()
             "Coding questions" -> CodingSpace()
             "Session notes" -> NotesSpace()
+            "Rich code blocks" -> RichCodeSpace()
+            "Plugin catalog" -> CatalogSpace()
             else -> Text("Interactive learning space.", color = Muted)
         }
         Spacer(Modifier.height(20.dp))
@@ -1637,9 +2258,8 @@ private fun FlashcardsSpace() {
         OutlinedButton(onClick = { flipped = false; i = (i + 1) % deck.size },
             modifier = Modifier.weight(1f).height(50.dp),
             shape = RoundedCornerShape(25.dp)) { Text("Again", color = Ink) }
-        Button(onClick = { known++; flipped = false; i = (i + 1) % deck.size },
-            modifier = Modifier.weight(1f).height(50.dp),
-            shape = RoundedCornerShape(25.dp)) { Text("Got it") }
+        PrimaryButton("Got it", modifier = Modifier.weight(1f)) {
+            known++; flipped = false; i = (i + 1) % deck.size }
     }
 }
 
@@ -1707,13 +2327,94 @@ private fun CodingSpace() {
     Spacer(Modifier.height(10.dp))
     Button(onClick = {
         result = if (code.contains("n * (n + 1) / 2") || code.contains("sum"))
-            "✓ Mock check passed (sample runner — real checking lands with plugin data)."
-        else "Mock check: expected solve(10)=55. Hint: n·(n+1)/2."
+            "✓ Check passed (sample runner — real checking lands with plugin data)."
+        else "Not yet: expected solve(10)=55. Hint: n·(n+1)/2."
     }, modifier = Modifier.fillMaxWidth().height(50.dp),
-        shape = RoundedCornerShape(25.dp)) { Text("Run check (mock)") }
+        colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = Bg),
+        shape = RoundedCornerShape(25.dp)) { Text("Run check") }
     result?.let { Text(it, color = Accent,
         style = MaterialTheme.typography.bodyMedium,
         modifier = Modifier.padding(top = 10.dp)) }
+}
+
+@Composable
+private fun RichCodeSpace() {
+    val clipboard = LocalClipboardManager.current
+    val samples = listOf(
+        "kotlin" to "fun solve(n: Int): Int =\n    n * (n + 1) / 2",
+        "python" to "def sign_rule(a, b):\n    return abs(a * b) if (a < 0) == (b < 0) else -abs(a * b)",
+    )
+    Text("Sample blocks — lesson code lands here with syntax highlighting.",
+        color = Muted, style = MaterialTheme.typography.bodySmall)
+    Spacer(Modifier.height(10.dp))
+    samples.forEach { (lang, code) ->
+        Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)
+            .clip(RoundedCornerShape(20.dp)).background(Surface)
+            .padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(lang, color = Accent, fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = { clipboard.setText(ClipText(code)) }) {
+                    Text("Copy") }
+            }
+            CodeBlock(code)
+        }
+    }
+}
+
+@Composable
+private fun CatalogSpace() {
+    val scope = rememberCoroutineScope()
+    var items by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var note by remember { mutableStateOf("Loading catalog…") }
+    suspend fun load() {
+        runCatching {
+            withContext(Dispatchers.IO) {
+                val root = Api.get("/api/plugin-catalog")
+                val arr = root.optJSONArray("plugins") ?: root.optJSONArray("items")
+                    ?: root.optJSONArray("listings")
+                (0 until (arr?.length() ?: 0)).map { arr!!.getJSONObject(it) }
+            }
+        }.onSuccess {
+            items = it
+            note = if (it.isEmpty()) "No community plugins listed yet."
+                else "${it.size} plugins available."
+        }.onFailure { note = "Couldn't load the catalog — server offline." }
+    }
+    LaunchedEffect(Unit) { load() }
+    Text(note, color = Muted, style = MaterialTheme.typography.bodySmall)
+    Spacer(Modifier.height(10.dp))
+    items.forEach { o ->
+        val id = o.optString("id")
+        val name = o.optString("name", id)
+        val desc = o.optString("description", o.optString("summary"))
+        val sha = o.optString("sha256",
+            o.optJSONObject("release")?.optString("sha256") ?: "")
+        Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)
+            .clip(RoundedCornerShape(20.dp)).background(Surface)
+            .padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Text(name, color = Ink, style = MaterialTheme.typography.titleMedium)
+            if (desc.isNotBlank()) Text(desc, color = Muted,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp))
+            if (id.isNotBlank() && sha.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                PrimaryButton("Install") {
+                    scope.launch {
+                        val code = withContext(Dispatchers.IO) {
+                            runCatching { Api.send("/api/plugin-catalog/$id", "POST",
+                                JSONObject().put("sha256", sha)
+                                    .put("action", "Install")).first }
+                                .getOrDefault(0)
+                        }
+                        note = if (code == 200) "Installed $name."
+                            else "Couldn't install $name (HTTP $code)."
+                        load()
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1747,6 +2448,7 @@ private fun GraphScreen() {
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<GNode?>(null) }
     var scale by remember { mutableStateOf(1f) }
+    var seedSample by remember { mutableStateOf(false) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     LaunchedEffect(Unit) {
         runCatching {
@@ -1771,6 +2473,7 @@ private fun GraphScreen() {
             if (ns.isNotEmpty()) { nodes = ns.take(120); edges = es }
         }
         if (nodes.isEmpty()) { // offline/mock seed
+            seedSample = true
             nodes = listOf("Numbers", "Negatives", "Distributivity", "Fractions",
                 "Photosynthesis", "Energy", "Internet", "Packets", "Algebra")
                 .map { GNode(it, it) }
@@ -1822,9 +2525,8 @@ private fun GraphScreen() {
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Knowledge graph", color = Ink,
-                    style = MaterialTheme.typography.titleLarge)
-                Text("${nodes.size} concepts · ${edges.size} connections · pinch to zoom, tap a node",
+                Text("${nodes.size} concepts · ${edges.size} connections · pinch to zoom, tap a node" +
+                    if (seedSample) " · sample graph until lessons build yours" else "",
                     color = Muted, style = MaterialTheme.typography.bodySmall)
             }
             
@@ -2012,8 +2714,40 @@ private fun SettingsSheet(onDismiss: () -> Unit, onProviders: () -> Unit,
                           onModels: () -> Unit = {}, modelLabel: String? = null,
                           onShareLogs: () -> Unit, onExit: () -> Unit,
                           onGraph: () -> Unit = {},
+                          onCatalog: () -> Unit = {},
                           onExportData: () -> Unit = {},
                           onImportData: () -> Unit = {}) {
+    val scope = rememberCoroutineScope()
+    var thinking by remember { mutableStateOf("default") }
+    var dictation by remember { mutableStateOf("device") }
+    var info by remember { mutableStateOf<Pair<String, String>?>(null) }
+    LaunchedEffect(Unit) {
+        runCatching {
+            withContext(Dispatchers.IO) { Api.get("/api/settings") }
+        }.onSuccess { root ->
+            val st = root.optJSONObject("settings")
+            thinking = st?.optJSONObject("chat")?.optString("thinkingLevel")
+                ?.takeIf { it.isNotBlank() } ?: "default"
+            dictation = st?.optJSONObject("dictation")?.optString("engine")
+                ?.takeIf { it.isNotBlank() } ?: "device"
+        }
+    }
+    fun cycleSection(section: String, key: String, values: List<String>,
+                     current: String, apply: (String) -> Unit) {
+        val next = values[(values.indexOf(current) + 1).mod(values.size)]
+        apply(next)
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val cur = Api.get("/api/settings").optJSONObject("settings")
+                        ?.optJSONObject(section) ?: JSONObject()
+                    if (next == "default" || next == "device") cur.remove(key)
+                    else cur.put(key, next)
+                    Api.send("/api/settings/$section", "PUT", cur)
+                }
+            }
+        }
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Bg,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
         Column(Modifier.padding(horizontal = 16.dp).fillMaxHeight(0.85f)
@@ -2050,6 +2784,37 @@ private fun SettingsSheet(onDismiss: () -> Unit, onProviders: () -> Unit,
                 }),
             ))
             group(listOf(
+                Triple(ModelIcon, "Thinking level: $thinking", {
+                    cycleSection("chat", "thinkingLevel",
+                        listOf("default", "low", "medium", "high", "xhigh"),
+                        thinking) { thinking = it }
+                }),
+                Triple(MicOutlineIcon, "Dictation: $dictation", {
+                    cycleSection("dictation", "engine",
+                        listOf("device", "deepgram", "groq", "custom", "local"),
+                        dictation) { dictation = it }
+                }),
+                Triple(FeedTabIcon, "Background workers", {
+                    scope.launch {
+                        val text = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val root = Api.get("/api/jobs")
+                                val arr = root.optJSONArray("jobs")
+                                if (arr == null || arr.length() == 0)
+                                    "No background jobs running."
+                                else (0 until arr.length()).joinToString("\n") { i ->
+                                    val o = arr.getJSONObject(i)
+                                    "· ${o.optString("kind", "job")} — " +
+                                        o.optString("status", "running")
+                                }
+                            }.getOrElse { "Couldn't load workers — server offline." }
+                        }
+                        info = "Background workers" to text
+                    }
+                }),
+                Triple(PlusOutlineIcon, "Plugin catalog", onCatalog),
+            ))
+            group(listOf(
                 Triple(GraphIcon, "Knowledge graph", onGraph),
                 Triple(ShareOutlineIcon, "Export data (zip)", onExportData),
                 Triple(ShareOutlineIcon, "Import data (zip)", onImportData),
@@ -2058,7 +2823,41 @@ private fun SettingsSheet(onDismiss: () -> Unit, onProviders: () -> Unit,
                 Triple(ShareOutlineIcon, "Share logs", onShareLogs),
                 Triple(ExitIcon, "Exit LearnHarness", onExit),
             ))
-            Text("LearnHarness 0.9.3-android.12 · on-device Bun server · mock lesson preview",
+            group(listOf(
+                Triple(ShareOutlineIcon, "Check for updates", {
+                    scope.launch {
+                        val text = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val c = java.net.URL(
+                                    "https://api.github.com/repos/bayy420-999/learnharness/releases?per_page=1")
+                                    .openConnection(java.net.Proxy.NO_PROXY)
+                                        as java.net.HttpURLConnection
+                                c.setRequestProperty("Accept", "application/vnd.github+json")
+                                val arr = org.json.JSONArray(
+                                    c.inputStream.bufferedReader().readText())
+                                val tag = arr.optJSONObject(0)?.optString("tag_name")
+                                "Latest release: ${tag ?: "unknown"}. " +
+                                    "You're on 0.9.3-android.13."
+                            }.getOrElse { "Couldn't check — you're on 0.9.3-android.13." }
+                        }
+                        info = "Updates" to text
+                    }
+                }),
+                Triple(FeedTabIcon, "About & licenses", {
+                    info = "About" to "LearnHarness 0.9.3-android.13\n" +
+                        "Native Android fork of amosblomqvist/learnharness (AGPL-3.0).\n" +
+                        "On-device server runs with Bun. Inter font under SIL OFL 1.1 " +
+                        "(license in the repo). External CLI providers (Claude Code / " +
+                        "Antigravity) aren't available on Android."
+                }),
+            ))
+            info?.let { (title, body) ->
+                AlertDialog(onDismissRequest = { info = null },
+                    title = { Text(title) }, text = { Text(body) },
+                    confirmButton = { TextButton(onClick = { info = null }) {
+                        Text("Close") } })
+            }
+            Text("LearnHarness 0.9.3-android.13 · on-device server",
                 color = Muted, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(start = 4.dp, bottom = 24.dp))
         }
