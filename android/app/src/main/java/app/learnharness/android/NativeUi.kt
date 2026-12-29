@@ -447,14 +447,7 @@ private fun Markdown(text: String) {
         val code = StringBuilder()
         fun flushCode() {
             if (code.isNotEmpty()) {
-                Box(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF0D0D0F))
-                        .horizontalScroll(rememberScrollState()).padding(12.dp),
-                ) {
-                    Text(code.toString().trimEnd(), color = Ink, fontSize = 13.sp,
-                        fontFamily = FontFamily.Monospace, lineHeight = 18.sp)
-                }
+                CodeBlock(code.toString().trimEnd())
                 code.clear(); Spacer(Modifier.height(6.dp))
             }
         }
@@ -472,6 +465,18 @@ private fun Markdown(text: String) {
             }
         }
         if (inCode) flushCode()
+    }
+}
+
+@Composable
+private fun CodeBlock(text: String) {
+    Box(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF0D0D0F))
+            .horizontalScroll(rememberScrollState()).padding(12.dp),
+    ) {
+        Text(text, color = Ink, fontSize = 13.sp,
+            fontFamily = FontFamily.Monospace, lineHeight = 18.sp)
     }
 }
 
