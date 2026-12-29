@@ -4,6 +4,26 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
 }
 
+// Capture Kotlin compiler output as annotations (in-process strategy).
+allprojects {
+    tasks.configureEach {
+        if (name.startsWith("compile") && name.contains("Kotlin")) {
+            doFirst {
+                logging.addStandardOutputListener { msg ->
+                    msg.toString().lines().filter { it.isNotBlank() }.forEach {
+                        println("::error::kotlinc: ${it.take(800)}")
+                    }
+                }
+                logging.addStandardErrorListener { msg ->
+                    msg.toString().lines().filter { it.isNotBlank() }.forEach {
+                        println("::error::kotlinc-err: ${it.take(800)}")
+                    }
+                }
+            }
+        }
+    }
+}
+
 // CI diagnostics: surface build failure cause as GitHub annotations
 // (unauthenticated log access is rate-limited; annotations are readable).
 gradle.buildFinished {
