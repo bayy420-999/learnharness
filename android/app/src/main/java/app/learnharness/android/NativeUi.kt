@@ -522,6 +522,8 @@ private fun DrawerContent(
                 focusedContainerColor = Surface, unfocusedContainerColor = Surface,
                 focusedIndicatorColor = Color.Transparent,
                 unfocusedIndicatorColor = Color.Transparent,
+                    disabledIndicatorColor = Color.Transparent,
+                    errorIndicatorColor = Color.Transparent,
                 focusedTextColor = Ink, unfocusedTextColor = Ink),
         )
         Spacer(Modifier.height(14.dp))
@@ -886,6 +888,8 @@ private fun Composer(enabled: Boolean, text: String, onTextChange: (String) -> U
                     disabledContainerColor = Color.Transparent,
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent,
+                    disabledIndicatorColor = Color.Transparent,
+                    errorIndicatorColor = Color.Transparent,
                     focusedTextColor = Ink, unfocusedTextColor = Ink,
                 ),
             )
