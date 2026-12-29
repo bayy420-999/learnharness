@@ -5,6 +5,10 @@ import androidx.compose.animation.core.spring
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.background
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.border
@@ -33,7 +37,11 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.em
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
@@ -139,7 +147,7 @@ private fun FloatingCircle(icon: androidx.compose.ui.graphics.vector.ImageVector
     ) { Icon(icon, desc, tint = Ink, modifier = Modifier.size(22.dp)) }
 }
 
-enum class Screen { CHAT, WEB }
+enum class Screen { CHAT, WEB, GRAPH }
 enum class Tab { CHAT, FEED, IDEAS, GOALS }
 
 /** Mic glyph (not in material-icons-core; avoids the extended artifact). */
@@ -263,13 +271,13 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
     }
 
     BackHandler(enabled = showModels || showProviders || showSettings ||
-        drawer.isOpen || screen == Screen.WEB) {
+        drawer.isOpen || screen != Screen.CHAT) {
         when {
             showModels -> showModels = false
             showProviders -> showProviders = false
             showSettings -> showSettings = false
             drawer.isOpen -> scope.launch { drawer.close() }
-            screen == Screen.WEB -> screen = Screen.CHAT
+            screen != Screen.CHAT -> screen = Screen.CHAT
         }
     }
     if (!ready) {
@@ -347,7 +355,9 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                         scope.launch { drawer.close() }; showSettings = true
                     },
                     onSpace = { path ->
-                        scope.launch { drawer.close() }; webPath = path; screen = Screen.WEB
+                        scope.launch { drawer.close() }
+                        if (path == "graph") screen = Screen.GRAPH
+                        else { webPath = path; screen = Screen.WEB }
                     },
                 )
             }
@@ -397,7 +407,8 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                             .clip(RoundedCornerShape(14.dp)).background(Surface)
                             .padding(horizontal = 12.dp, vertical = 3.dp)) {
                             Text(
-                                if (screen == Screen.WEB) "LearnHarness (web)"
+                                if (screen == Screen.GRAPH) "Knowledge graph"
+                                else if (screen == Screen.WEB) "LearnHarness (web)"
                                 else current?.title?.takeIf { it.isNotBlank() }
                                     ?: "LearnHarness",
                                 color = Ink, maxLines = 1,
@@ -409,7 +420,7 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                     }
                     Row(Modifier.align(Alignment.TopEnd),
                         verticalAlignment = Alignment.CenterVertically) {
-                        if (screen == Screen.WEB) {
+                        if (screen != Screen.CHAT) {
                             TextButton(onClick = { screen = Screen.CHAT }) {
                                 Text("Native", color = Accent)
                             }
@@ -433,7 +444,9 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
             },
         ) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
-                if (screen == Screen.WEB) {
+                if (screen == Screen.GRAPH) {
+                    GraphScreen(onWebGraph = { webPath = "/"; screen = Screen.WEB })
+                } else if (screen == Screen.WEB) {
                     webFallback(webPath)
                 } else if (tab != Tab.CHAT) {
                     TabScreen(tab, sessions,
@@ -597,7 +610,7 @@ private fun DrawerContent(
                 Triple(Icons.Filled.Star, "Flashcards", "/"),
                 Triple(Icons.Filled.Edit, "Drawing pad", "/"),
                 Triple(Icons.Filled.List, "Coding questions", "/"),
-                Triple(Icons.Filled.Share, "Knowledge graph", "/"),
+                Triple(Icons.Filled.Share, "Knowledge graph", "graph"),
             ).forEach { (icon, label, path) ->
                 Row(Modifier.fillMaxWidth().height(52.dp).clickable { onSpace(path) }
                     .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1124,6 +1137,154 @@ private fun TabScreen(tab: Tab, sessions: List<Session>, onTopic: (String) -> Un
             Tab.CHAT -> {}
         }
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+
+// ---- Native Knowledge Graph (Spaces): Canvas, seeded force-ish layout ----
+data class GNode(val id: String, val label: String)
+data class GEdge(val a: String, val b: String)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GraphScreen(onWebGraph: () -> Unit) {
+    var nodes by remember { mutableStateOf<List<GNode>>(emptyList()) }
+    var edges by remember { mutableStateOf<List<GEdge>>(emptyList()) }
+    var query by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf<GNode?>(null) }
+    var scale by remember { mutableStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    LaunchedEffect(Unit) {
+        runCatching {
+            withContext(Dispatchers.IO) {
+                val root = Api.get("/api/graph")
+                val na = root.optJSONArray("nodes")
+                val ns = (0 until (na?.length() ?: 0)).map { i ->
+                    val o = na!!.getJSONObject(i)
+                    GNode(o.optString("id", "$i"),
+                        o.optString("label", o.optString("name",
+                            o.optString("title", o.optString("id", "node")))))
+                }
+                val ea = root.optJSONArray("edges")
+                val es = (0 until (ea?.length() ?: 0)).map { i ->
+                    val o = ea!!.getJSONObject(i)
+                    GEdge(o.optString("source", o.optString("from")),
+                          o.optString("target", o.optString("to")))
+                }
+                ns to es
+            }
+        }.onSuccess { (ns, es) ->
+            if (ns.isNotEmpty()) { nodes = ns.take(120); edges = es }
+        }
+        if (nodes.isEmpty()) { // offline/mock seed
+            nodes = listOf("Numbers", "Negatives", "Distributivity", "Fractions",
+                "Photosynthesis", "Energy", "Internet", "Packets", "Algebra")
+                .map { GNode(it, it) }
+            edges = listOf(GEdge("Numbers", "Negatives"),
+                GEdge("Negatives", "Distributivity"), GEdge("Numbers", "Fractions"),
+                GEdge("Fractions", "Algebra"), GEdge("Distributivity", "Algebra"),
+                GEdge("Photosynthesis", "Energy"), GEdge("Internet", "Packets"),
+                GEdge("Energy", "Numbers"))
+        }
+    }
+    // Deterministic seeded layout: golden-angle spiral, degree-scaled radius.
+    val pos = remember(nodes, edges) {
+        val deg = mutableMapOf<String, Int>()
+        edges.forEach { deg[it.a] = (deg[it.a] ?: 0) + 1; deg[it.b] = (deg[it.b] ?: 0) + 1 }
+        nodes.mapIndexed { i, n ->
+            val ang = i * 2.39996
+            val r = 60f + 42f * kotlin.math.sqrt(i.toFloat())
+            n.id to Offset((r * kotlin.math.cos(ang)).toFloat(),
+                           (r * kotlin.math.sin(ang)).toFloat())
+        }.toMap() to deg
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Knowledge graph", color = Ink,
+                    style = MaterialTheme.typography.titleLarge)
+                Text("${nodes.size} concepts · ${edges.size} connections · pinch to zoom, tap a node",
+                    color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
+            TextButton(onClick = onWebGraph) { Text("Web graph", color = Accent) }
+        }
+        TextField(value = query, onValueChange = { query = it }, singleLine = true,
+            placeholder = { Text("Search concepts", color = Muted) },
+            leadingIcon = { Icon(Icons.Filled.Search, null, tint = Muted) },
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            shape = RoundedCornerShape(24.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = Surface, unfocusedContainerColor = Surface,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                disabledIndicatorColor = Color.Transparent,
+                errorIndicatorColor = Color.Transparent,
+                focusedTextColor = Ink, unfocusedTextColor = Ink))
+        val state = rememberTransformableState { zoom, pan, _ ->
+            scale = (scale * zoom).coerceIn(0.3f, 4f); offset += pan
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(25.dp))
+            .background(Surface)) {
+            Canvas(Modifier.fillMaxSize()
+                .transformable(state)
+                .pointerInput(nodes, scale, offset) {
+                    detectTapGestures { tap ->
+                        val c = Offset(size.width / 2f, size.height / 2f)
+                        selected = nodes.minByOrNull { n ->
+                            val p = pos.first[n.id] ?: Offset.Zero
+                            val sp = c + offset + p * scale
+                            (sp - tap).getDistance()
+                        }?.takeIf { n ->
+                            val p = pos.first[n.id] ?: Offset.Zero
+                            (c + offset + p * scale - tap).getDistance() < 48f
+                        }
+                    }
+                }) {
+                val c = Offset(size.width / 2f, size.height / 2f)
+                fun sp(id: String) = c + offset + (pos.first[id] ?: Offset.Zero) * scale
+                edges.forEach { e ->
+                    drawLine(Muted.copy(alpha = 0.45f), sp(e.a), sp(e.b),
+                        strokeWidth = 1.5f * scale)
+                }
+                nodes.forEach { n ->
+                    val hit = query.isNotBlank() &&
+                        n.label.contains(query, ignoreCase = true)
+                    val r = (10f + 4f * (pos.second[n.id] ?: 0)) * scale
+                    drawCircle(if (hit || selected?.id == n.id) Accent else Surface2,
+                        radius = r, center = sp(n.id))
+                    drawCircle(Accent, radius = r, center = sp(n.id),
+                        style = Stroke(width = 1.5f * scale))
+                }
+            }
+            // Labels as overlay text (Canvas text needs paint plumbing)
+            nodes.forEach { n ->
+                val p = pos.first[n.id] ?: Offset.Zero
+                Text(n.label, color = Ink, fontSize = (11f * scale).coerceIn(9f, 16f).sp,
+                    maxLines = 1,
+                    modifier = Modifier.align(Alignment.Center)
+                        .graphicsLayer {
+                            translationX = offset.x + p.x * scale
+                            translationY = offset.y + p.y * scale + 14f * scale
+                        })
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+    selected?.let { n ->
+        val conns = edges.flatMap {
+            when (n.id) { it.a -> listOf(it.b); it.b -> listOf(it.a); else -> emptyList() }
+        }.map { id -> nodes.firstOrNull { it.id == id }?.label ?: id }
+        ModalBottomSheet(onDismissRequest = { selected = null }, containerColor = Bg,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                Text(n.label, color = Ink, style = MaterialTheme.typography.titleLarge)
+                Text(if (conns.isEmpty()) "No connections yet"
+                     else "Connects to: ${conns.joinToString(", ")}",
+                    color = Muted, style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(vertical = 8.dp))
+                Spacer(Modifier.height(24.dp))
+            }
+        }
     }
 }
 
