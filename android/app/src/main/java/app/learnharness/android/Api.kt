@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
+import java.net.Proxy
 import java.net.URL
 
 /** Minimal local-API client: HttpURLConnection + org.json, no extra deps. */
@@ -12,18 +13,25 @@ object Api {
     private fun base() = "http://127.0.0.1:${ServerState.port}"
 
     private fun conn(path: String, method: String): HttpURLConnection =
-        (URL(base() + path).openConnection() as HttpURLConnection).apply {
+        (URL(base() + path).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 10_000
             readTimeout = 0
             setRequestProperty("X-LH-Android-Token", ServerState.token)
+            setRequestProperty("x-learnharness-desktop", ServerState.token)
+            setRequestProperty("Origin", base())
+            setRequestProperty("Sec-Fetch-Site", "same-origin")
             setRequestProperty("Accept", "application/json")
         }
 
     fun get(path: String): JSONObject {
         val c = conn(path, "GET")
-        val text = c.inputStream.bufferedReader().readText()
-        return JSONObject(text)
+        if (c.responseCode !in 200..299) {
+            val err = c.errorStream?.bufferedReader()?.readText()?.take(300)
+            AppLog.log("GET $path HTTP ${c.responseCode} $err")
+            throw java.io.IOException("HTTP ${c.responseCode} $path")
+        }
+        return JSONObject(c.inputStream.bufferedReader().readText())
     }
 
     fun send(path: String, method: String, body: JSONObject): Pair<Int, JSONObject> {

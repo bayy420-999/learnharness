@@ -216,7 +216,7 @@ class NodeService : Service() {
             // Sustained health only: Bun under arm64 translation listened
             // briefly then SIGILLed; a single 200 flipped UI to READY on a
             // dead server. Require 3 consecutive OK + process alive.
-            consecutiveOk = if (code in 200..499) consecutiveOk + 1 else 0
+            consecutiveOk = if (code == 200) consecutiveOk + 1 else 0
             if (consecutiveOk >= 3 && nodeProcess?.isAlive == true) {
                 AppLog.mark("first HTTP $code")
                 setPhase(ServerState.Phase.READY, "Ready on 127.0.0.1:$port")
@@ -397,11 +397,15 @@ class NodeService : Service() {
     // (35.8s on owner's Helio G85 in M0) and must not gate READY. The
     // WebView splash stays until the page itself finishes loading.
     private fun httpStatus(port: Int): Int = try {
-        val conn = URL("http://127.0.0.1:$port/api/settings").openConnection() as HttpURLConnection
+        val conn = URL("http://127.0.0.1:$port/api/settings").openConnection(java.net.Proxy.NO_PROXY) as HttpURLConnection
+        conn.setRequestProperty("X-LH-Android-Token", ServerState.token)
+        conn.setRequestProperty("Origin", "http://127.0.0.1:$port")
         conn.connectTimeout = 500
         conn.readTimeout = 1000
         conn.requestMethod = "GET"
         val code = conn.responseCode
+        if (code !in 200..299) AppLog.log("health body: " +
+            conn.errorStream?.bufferedReader()?.readText()?.take(200))
         conn.disconnect()
         code
     } catch (e: Exception) {

@@ -2,7 +2,11 @@ package app.learnharness.android
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -53,14 +57,31 @@ import org.json.JSONObject
 
 // LearnHarness dark palette (matches web UI screenshots)
 // Exact Muse night tokens (MUSE-APP-UI-REFERENCE.md deep extraction)
-private val Bg = Color(0xFF121214)
-private val Surface = Color(0xFF232327)
-private val Surface2 = Color(0xFF343638) // card night
-private val Ink = Color(0xFFF5F5F5)
-private val Muted = Color(0xFF9C9A94)
-private val Accent = Color(0xFF5AA8FF) // dark accent (light #0064D4)
-private val Bubble = Color(0xFF2E3A4A) // user: tinted (Muse pale-blue role, dark)
-private val AssistantBubble = Color(0xFF232327) // assistant: gray (Muse #E9EAEB role, dark)
+// Muse tokens: dark night set + light default set (reference doc).
+data class Palette(val bg: Color, val surface: Color, val surface2: Color,
+    val ink: Color, val muted: Color, val accent: Color, val bubble: Color,
+    val assistant: Color, val dark: Boolean)
+private val DarkPal = Palette(Color(0xFF121214), Color(0xFF232327), Color(0xFF343638),
+    Color(0xFFF5F5F5), Color(0xFF9C9A94), Color(0xFF5AA8FF), Color(0xFF2E3A4A),
+    Color(0xFF232327), true)
+private val LightPal = Palette(Color(0xFFFCFCFC), Color(0xFFFFFFFF), Color(0xFFF3F4F5),
+    Color(0xFF111112), Color(0xFF666A6E), Color(0xFF0064D4), Color(0xFFC8E0F8),
+    Color(0xFFE9EAEB), false)
+object ThemeState { var palette by mutableStateOf(DarkPal); var mode by mutableStateOf("system") }
+private val Bg get() = ThemeState.palette.bg
+private val Surface get() = ThemeState.palette.surface
+private val Surface2 get() = ThemeState.palette.surface2
+private val Ink get() = ThemeState.palette.ink
+private val Muted get() = ThemeState.palette.muted
+private val Accent get() = ThemeState.palette.accent
+private val Bubble get() = ThemeState.palette.bubble
+private val AssistantBubble get() = ThemeState.palette.assistant
+
+@Composable
+private fun Logo(size: androidx.compose.ui.unit.Dp) {
+    Image(painterResource(R.mipmap.ic_launcher), "LearnHarness",
+        Modifier.size(size).clip(CircleShape))
+}
 
 @Composable
 fun LhTheme(content: @Composable () -> Unit) {
@@ -81,12 +102,19 @@ fun LhTheme(content: @Composable () -> Unit) {
         labelSmall = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold,
             letterSpacing = 0.08.em),
     )
+    val systemDark = isSystemInDarkTheme()
+    val dark = when (ThemeState.mode) { "dark" -> true; "light" -> false; else -> systemDark }
+    ThemeState.palette = if (dark) DarkPal else LightPal
     MaterialTheme(
-        colorScheme = darkColorScheme(
+        colorScheme = (if (dark) darkColorScheme(
             background = Bg, surface = Surface, onBackground = Ink,
             onSurface = Ink, primary = Accent, onPrimary = Color.White,
             surfaceVariant = Surface2, onSurfaceVariant = Muted,
-        ),
+        ) else lightColorScheme(
+            background = Bg, surface = Surface, onBackground = Ink,
+            onSurface = Ink, primary = Accent, onPrimary = Color.White,
+            surfaceVariant = Surface2, onSurfaceVariant = Muted,
+        )),
         typography = type,
         content = content,
     )
@@ -232,15 +260,21 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
         }
     }
 
+    BackHandler(enabled = showModels || showProviders || showSettings ||
+        drawer.isOpen || screen == Screen.WEB) {
+        when {
+            showModels -> showModels = false
+            showProviders -> showProviders = false
+            showSettings -> showSettings = false
+            drawer.isOpen -> scope.launch { drawer.close() }
+            screen == Screen.WEB -> screen = Screen.CHAT
+        }
+    }
     if (!ready) {
         Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.padding(horizontal = 32.dp)) {
-                Box(Modifier.size(84.dp).shadow(12.dp, CircleShape).clip(CircleShape)
-                    .background(Surface), contentAlignment = Alignment.Center) {
-                    Text("L", color = Accent, fontSize = 38.sp,
-                        fontWeight = FontWeight.Bold)
-                }
+                Box(Modifier.shadow(12.dp, CircleShape)) { Logo(84.dp) }
                 Spacer(Modifier.height(20.dp))
                 Text("LearnHarness", color = Ink,
                     style = MaterialTheme.typography.headlineMedium)
@@ -330,13 +364,7 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                         Modifier.align(Alignment.TopCenter),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Box(Modifier.size(44.dp).shadow(8.dp, CircleShape)
-                            .clip(CircleShape).background(Surface)
-                            .border(0.5.dp, Surface2, CircleShape),
-                            contentAlignment = Alignment.Center) {
-                            Text("L", color = Accent, fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold)
-                        }
+                        Box(Modifier.shadow(8.dp, CircleShape)) { Logo(44.dp) }
                         Spacer(Modifier.height(4.dp))
                         Box(Modifier.shadow(6.dp, RoundedCornerShape(14.dp))
                             .clip(RoundedCornerShape(14.dp)).background(Surface)
@@ -441,10 +469,7 @@ private fun DrawerContent(
     Column(Modifier.fillMaxHeight().statusBarsPadding()
         .padding(horizontal = 16.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(44.dp).clip(CircleShape).background(Surface),
-                contentAlignment = Alignment.Center) {
-                Text("L", color = Accent, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            }
+            Logo(44.dp)
             Spacer(Modifier.width(12.dp))
             Column {
                 Text("LearnHarness", color = Ink,
@@ -567,10 +592,7 @@ private fun ChatStream(messages: List<Msg>, streaming: Msg?, sending: Boolean,
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Box(Modifier.size(72.dp).shadow(10.dp, CircleShape).clip(CircleShape)
-                .background(Surface), contentAlignment = Alignment.Center) {
-                Text("L", color = Accent, fontSize = 32.sp, fontWeight = FontWeight.Bold)
-            }
+            Box(Modifier.shadow(10.dp, CircleShape)) { Logo(72.dp) }
             Spacer(Modifier.height(20.dp))
             Text("What do you want\nto learn?", color = Ink,
                 style = MaterialTheme.typography.headlineMedium,
@@ -648,9 +670,18 @@ private fun MessageRow(m: Msg) {
                 shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.padding(12.dp)) {
-                    Text(t.name.uppercase(), color = Accent, fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold)
-                    if (t.args.isNotBlank()) Text(
+                    val isFigure = listOf("figure", "visual", "demo", "draw")
+                        .any { t.name.contains(it, ignoreCase = true) }
+                    Text(if (isFigure) "FIGURE" else t.name.uppercase(),
+                        color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    if (isFigure) {
+                        Box(Modifier.fillMaxWidth().height(120.dp)
+                            .clip(RoundedCornerShape(12.dp)).background(Surface2),
+                            contentAlignment = Alignment.Center) {
+                            Text("Figure renders in the lesson view",
+                                color = Muted, fontSize = 13.sp)
+                        }
+                    } else if (t.args.isNotBlank()) Text(
                         t.args.take(1200), color = Muted, fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace, lineHeight = 16.sp,
                         modifier = Modifier.padding(top = 6.dp),
@@ -708,7 +739,7 @@ private fun Markdown(text: String) {
 private fun CodeBlock(text: String) {
     Box(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF0D0D0F))
+            .background(Surface2)
             .horizontalScroll(rememberScrollState()).padding(12.dp),
     ) {
         Text(text, color = Ink, fontSize = 13.sp,
@@ -1012,14 +1043,17 @@ private fun SettingsSheet(onDismiss: () -> Unit, onProviders: () -> Unit,
             group(listOf(
                 Triple(Icons.Filled.Lock, "Providers / API keys", onProviders),
                 Triple(Icons.Filled.Star, "Models", onProviders),
-                Triple(Icons.Filled.Person, "Appearance", {}),
+                Triple(Icons.Filled.Person, "Appearance: ${ThemeState.mode}", {
+                    ThemeState.mode = when (ThemeState.mode) {
+                        "system" -> "light"; "light" -> "dark"; else -> "system" }
+                }),
             ))
             group(listOf(
                 Triple(Icons.Filled.Info, "Knowledge graph", {}),
                 Triple(Icons.Filled.Share, "Share logs", onShareLogs),
                 Triple(Icons.Filled.Close, "Exit LearnHarness", onExit),
             ))
-            Text("LearnHarness 0.9.3-android.5 · on-device Bun server",
+            Text("LearnHarness 0.9.3-android.6 · on-device Bun server",
                 color = Muted, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(start = 4.dp, bottom = 24.dp))
         }

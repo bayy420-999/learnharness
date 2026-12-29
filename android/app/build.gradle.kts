@@ -14,8 +14,8 @@ android {
         applicationId = "app.learnharness.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.9.3-android.5"
+        versionCode = 6
+        versionName = "0.9.3-android.6"
         ndk {
             // x86_64: emulator runtime (arm64 Bun SIGILLs under
             // ndk_translation); phones use arm64-v8a.
