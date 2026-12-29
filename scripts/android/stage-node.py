@@ -161,7 +161,10 @@ def main():
         if staged != "libbun.so":
             cmd += ["--set-soname", staged]
         cmd += ["--set-rpath", "$ORIGIN", dst]
-        subprocess.run(cmd, check=True, capture_output=True, text=True)
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            print(f"::error::patchelf failed for {staged}: {r.stderr.strip()[:500]}")
+            sys.exit(1)
         size = os.path.getsize(dst)
         total += size
         print(f"{staged}: {size} bytes, NEEDED={','.join(needed_libs(dst))}")
@@ -177,4 +180,12 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception as e:
+        import traceback
+        for line in traceback.format_exc().splitlines()[-6:]:
+            print(f"::error::{line}")
+        raise
