@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -100,23 +101,30 @@ private fun Logo(size: androidx.compose.ui.unit.Dp) {
     }
 }
 
+private val InterFamily = FontFamily(
+    Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium),
+    Font(R.font.inter_semibold, FontWeight.SemiBold),
+    Font(R.font.inter_bold, FontWeight.Bold),
+)
+
 @Composable
 fun LhTheme(content: @Composable () -> Unit) {
     // Muse type anatomy: 16-17sp body, tight tracking, strong hierarchy.
     val type = Typography(
-        headlineMedium = TextStyle(fontSize = 26.sp, lineHeight = 32.sp,
+        headlineMedium = TextStyle(fontFamily = InterFamily, fontSize = 26.sp, lineHeight = 32.sp,
             fontWeight = FontWeight.Bold, letterSpacing = (-0.02).em),
-        titleLarge = TextStyle(fontSize = 20.sp, lineHeight = 25.sp,
+        titleLarge = TextStyle(fontFamily = InterFamily, fontSize = 20.sp, lineHeight = 25.sp,
             fontWeight = FontWeight.Bold, letterSpacing = (-0.015).em),
-        titleMedium = TextStyle(fontSize = 17.sp, lineHeight = 22.sp,
+        titleMedium = TextStyle(fontFamily = InterFamily, fontSize = 17.sp, lineHeight = 22.sp,
             fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em),
-        bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 22.sp,
+        bodyLarge = TextStyle(fontFamily = InterFamily, fontSize = 16.sp, lineHeight = 22.sp,
             letterSpacing = (-0.005).em),
-        bodyMedium = TextStyle(fontSize = 15.sp, lineHeight = 20.sp),
-        bodySmall = TextStyle(fontSize = 13.sp, lineHeight = 17.sp),
-        labelLarge = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
-        labelMedium = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-        labelSmall = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold,
+        bodyMedium = TextStyle(fontFamily = InterFamily, fontSize = 15.sp, lineHeight = 20.sp),
+        bodySmall = TextStyle(fontFamily = InterFamily, fontSize = 13.sp, lineHeight = 17.sp),
+        labelLarge = TextStyle(fontFamily = InterFamily, fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+        labelMedium = TextStyle(fontFamily = InterFamily, fontSize = 13.sp, fontWeight = FontWeight.Medium),
+        labelSmall = TextStyle(fontFamily = InterFamily, fontSize = 11.sp, fontWeight = FontWeight.Bold,
             letterSpacing = 0.08.em),
     )
     val systemDark = isSystemInDarkTheme()
@@ -149,7 +157,7 @@ private fun FloatingCircle(icon: androidx.compose.ui.graphics.vector.ImageVector
         spring(dampingRatio = 0.45f, stiffness = 500f), label = "press")
     Box(
         Modifier.size(48.dp).scale(scale)
-            .shadow(8.dp, CircleShape)
+            .shadow(2.dp, CircleShape)
             .clip(CircleShape).background(Surface)
             .border(0.5.dp, Surface2, CircleShape)
             .clickable(interactionSource = interaction, indication = null) { onClick() },
@@ -224,6 +232,102 @@ private val GoalsTabIcon = outlineIcon("GoalsTab") {
     curveTo(5.1f, 20.5f, 3.5f, 18.9f, 3.5f, 17f); verticalLineTo(7f)
     curveTo(3.5f, 5.1f, 5.1f, 3.5f, 7f, 3.5f); close()
     moveTo(8f, 12.5f); lineTo(11f, 15.5f); lineTo(16.5f, 9f)
+}
+
+private val MicOutlineIcon = outlineIcon("MicOutline") {
+    moveTo(12f, 3f); curveTo(13.7f, 3f, 15f, 4.3f, 15f, 6f); verticalLineTo(11f)
+    curveTo(15f, 12.7f, 13.7f, 14f, 12f, 14f); curveTo(10.3f, 14f, 9f, 12.7f, 9f, 11f)
+    verticalLineTo(6f); curveTo(9f, 4.3f, 10.3f, 3f, 12f, 3f); close()
+    moveTo(5.5f, 11f); curveTo(5.5f, 14.6f, 8.4f, 17.5f, 12f, 17.5f)
+    curveTo(15.6f, 17.5f, 18.5f, 14.6f, 18.5f, 11f)
+    moveTo(12f, 17.5f); verticalLineTo(21f); moveTo(8.5f, 21f); horizontalLineTo(15.5f)
+}
+private val FlashcardsIcon = outlineIcon("Flashcards") {
+    moveTo(4f, 6f); horizontalLineTo(20f); verticalLineTo(18f); horizontalLineTo(4f); close()
+    moveTo(4f, 10f); horizontalLineTo(20f)
+}
+private val DrawingIcon = outlineIcon("Drawing") {
+    moveTo(16.5f, 3.5f); lineTo(20.5f, 7.5f); lineTo(8f, 20f); lineTo(3.5f, 20.5f)
+    lineTo(4f, 16f); close(); moveTo(14.5f, 5.5f); lineTo(18.5f, 9.5f)
+}
+private val CodingIcon = outlineIcon("Coding") {
+    moveTo(8f, 6f); lineTo(3.5f, 12f); lineTo(8f, 18f)
+    moveTo(16f, 6f); lineTo(20.5f, 12f); lineTo(16f, 18f)
+}
+private val GraphIcon = outlineIcon("Graph") {
+    moveTo(6f, 18f); curveTo(6f, 16.3f, 7.3f, 15f, 9f, 15f)
+    curveTo(10.7f, 15f, 12f, 16.3f, 12f, 18f); curveTo(12f, 19.7f, 10.7f, 21f, 9f, 21f)
+    curveTo(7.3f, 21f, 6f, 19.7f, 6f, 18f); close()
+    moveTo(15f, 6f); curveTo(15f, 4.3f, 16.3f, 3f, 18f, 3f)
+    curveTo(19.7f, 3f, 21f, 4.3f, 21f, 6f); curveTo(21f, 7.7f, 19.7f, 9f, 18f, 9f)
+    curveTo(16.3f, 9f, 15f, 7.7f, 15f, 6f); close()
+    moveTo(11f, 16.5f); lineTo(16f, 8.5f)
+}
+private val KeyIcon = outlineIcon("Key") {
+    moveTo(14.5f, 9.5f); curveTo(14.5f, 7f, 16.5f, 5f, 19f, 5f)
+    curveTo(21f, 5f, 21f, 7f, 21f, 7f); curveTo(21f, 9.5f, 19f, 11.5f, 16.5f, 11.5f)
+    curveTo(15.8f, 11.5f, 15.1f, 11.3f, 14.5f, 11f); lineTo(5f, 20.5f)
+    horizontalLineTo(3.5f); verticalLineTo(17f); lineTo(12.5f, 8f)
+    curveTo(13.2f, 8.7f, 13.8f, 9.2f, 14.5f, 9.5f); close()
+}
+private val SettingsIcon = outlineIcon("Settings") {
+    moveTo(12f, 15f); curveTo(13.7f, 15f, 15f, 13.7f, 15f, 12f)
+    curveTo(15f, 10.3f, 13.7f, 9f, 12f, 9f); curveTo(10.3f, 9f, 9f, 10.3f, 9f, 12f)
+    curveTo(9f, 13.7f, 10.3f, 15f, 12f, 15f); close()
+    moveTo(12f, 2.5f); verticalLineTo(5f); moveTo(12f, 19f); verticalLineTo(21.5f)
+    moveTo(2.5f, 12f); horizontalLineTo(5f); moveTo(19f, 12f); horizontalLineTo(21.5f)
+    moveTo(5.3f, 5.3f); lineTo(7f, 7f); moveTo(17f, 17f); lineTo(18.7f, 18.7f)
+    moveTo(18.7f, 5.3f); lineTo(17f, 7f); moveTo(7f, 17f); lineTo(5.3f, 18.7f)
+}
+private val AppearanceIcon = outlineIcon("Appearance") {
+    moveTo(12f, 21f); curveTo(7f, 21f, 3f, 17f, 3f, 12f)
+    curveTo(3f, 7f, 7f, 3f, 12f, 3f); curveTo(17f, 3f, 21f, 7f, 21f, 12f)
+    curveTo(21f, 17f, 17f, 21f, 12f, 21f); close(); moveTo(12f, 3f); verticalLineTo(21f)
+}
+private val ModelIcon = outlineIcon("Model") {
+    moveTo(12f, 3f); lineTo(20f, 7.5f); verticalLineTo(16.5f); lineTo(12f, 21f)
+    lineTo(4f, 16.5f); verticalLineTo(7.5f); close()
+    moveTo(4f, 7.5f); lineTo(12f, 12f); lineTo(20f, 7.5f); moveTo(12f, 12f); verticalLineTo(21f)
+}
+private val ShareOutlineIcon = outlineIcon("ShareOutline") {
+    moveTo(12f, 15f); verticalLineTo(3.5f); moveTo(7.5f, 7.5f); lineTo(12f, 3f); lineTo(16.5f, 7.5f)
+    moveTo(5f, 12f); verticalLineTo(19f); curveTo(5f, 20.1f, 5.9f, 21f, 7f, 21f)
+    horizontalLineTo(17f); curveTo(18.1f, 21f, 19f, 20.1f, 19f, 19f); verticalLineTo(12f)
+}
+private val ExitIcon = outlineIcon("Exit") {
+    moveTo(9f, 4f); horizontalLineTo(6f); curveTo(4.9f, 4f, 4f, 4.9f, 4f, 6f)
+    verticalLineTo(18f); curveTo(4f, 19.1f, 4.9f, 20f, 6f, 20f); horizontalLineTo(9f)
+    moveTo(16f, 16f); lineTo(20f, 12f); lineTo(16f, 8f); moveTo(20f, 12f); horizontalLineTo(9f)
+}
+private val ChevronIcon = outlineIcon("Chevron") {
+    moveTo(9f, 5f); lineTo(16f, 12f); lineTo(9f, 19f)
+}
+private val MenuOutlineIcon = outlineIcon("MenuOutline") {
+    moveTo(4f, 7f); horizontalLineTo(20f); moveTo(4f, 12f); horizontalLineTo(20f)
+    moveTo(4f, 17f); horizontalLineTo(20f)
+}
+private val MoreOutlineIcon = outlineIcon("MoreOutline") {
+    moveTo(12f, 5.5f); curveTo(12.8f, 5.5f, 13.5f, 6.2f, 13.5f, 7f)
+    curveTo(13.5f, 7.8f, 12.8f, 8.5f, 12f, 8.5f); curveTo(11.2f, 8.5f, 10.5f, 7.8f, 10.5f, 7f)
+    curveTo(10.5f, 6.2f, 11.2f, 5.5f, 12f, 5.5f); close()
+    moveTo(12f, 10.5f); curveTo(12.8f, 10.5f, 13.5f, 11.2f, 13.5f, 12f)
+    curveTo(13.5f, 12.8f, 12.8f, 13.5f, 12f, 13.5f); curveTo(11.2f, 13.5f, 10.5f, 12.8f, 10.5f, 12f)
+    curveTo(10.5f, 11.2f, 11.2f, 10.5f, 12f, 10.5f); close()
+    moveTo(12f, 15.5f); curveTo(12.8f, 15.5f, 13.5f, 16.2f, 13.5f, 17f)
+    curveTo(13.5f, 17.8f, 12.8f, 18.5f, 12f, 18.5f); curveTo(11.2f, 18.5f, 10.5f, 17.8f, 10.5f, 17f)
+    curveTo(10.5f, 16.2f, 11.2f, 15.5f, 12f, 15.5f); close()
+}
+private val PlusOutlineIcon = outlineIcon("PlusOutline") {
+    moveTo(12f, 5f); verticalLineTo(19f); moveTo(5f, 12f); horizontalLineTo(19f)
+}
+private val SendUpIcon = outlineIcon("SendUp") {
+    moveTo(12f, 19f); verticalLineTo(5f); moveTo(5.5f, 11.5f); lineTo(12f, 5f); lineTo(18.5f, 11.5f)
+}
+private val SearchOutlineIcon = outlineIcon("SearchOutline") {
+    moveTo(11f, 19f); curveTo(6.6f, 19f, 3f, 15.4f, 3f, 11f)
+    curveTo(3f, 6.6f, 6.6f, 3f, 11f, 3f); curveTo(15.4f, 3f, 19f, 6.6f, 19f, 11f)
+    curveTo(19f, 15.4f, 15.4f, 19f, 11f, 19f); close()
+    moveTo(16.5f, 16.5f); lineTo(21f, 21f)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -332,7 +436,7 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
         Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.padding(horizontal = 32.dp)) {
-                Box(Modifier.shadow(12.dp, CircleShape)) { Logo(84.dp) }
+                Logo(84.dp)
                 Spacer(Modifier.height(20.dp))
                 Text("LearnHarness", color = Ink,
                     style = MaterialTheme.typography.headlineMedium)
@@ -441,16 +545,16 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                     Modifier.fillMaxWidth().statusBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
-                    FloatingCircle(Icons.Filled.Menu, "Sessions") {
+                    FloatingCircle(MenuOutlineIcon, "Sessions") {
                         scope.launch { drawer.open() }
                     }
                     Column(
                         Modifier.align(Alignment.TopCenter),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Box(Modifier.shadow(8.dp, CircleShape)) { Logo(44.dp) }
+                        Box(Modifier.shadow(2.dp, CircleShape)) { Logo(44.dp) }
                         Spacer(Modifier.height(4.dp))
-                        Box(Modifier.shadow(6.dp, RoundedCornerShape(14.dp))
+                        Box(Modifier.shadow(1.dp, RoundedCornerShape(14.dp))
                             .clip(RoundedCornerShape(14.dp)).background(Surface)
                             .padding(horizontal = 12.dp, vertical = 3.dp)) {
                             Text(
@@ -468,7 +572,7 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                     Row(Modifier.align(Alignment.TopEnd),
                         verticalAlignment = Alignment.CenterVertically) {
                         var menu by remember { mutableStateOf(false) }
-                        FloatingCircle(Icons.Filled.MoreVert, "More") { menu = true }
+                        FloatingCircle(MoreOutlineIcon, "More") { menu = true }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text("Providers / API keys") },
                                 onClick = { menu = false; showProviders = true })
@@ -571,7 +675,7 @@ private fun DrawerContent(
         TextField(
             value = query, onValueChange = { query = it },
             placeholder = { Text("Search", color = Muted) },
-            leadingIcon = { Icon(Icons.Filled.Search, null, tint = Muted) },
+            leadingIcon = { Icon(SearchOutlineIcon, null, tint = Muted, modifier = Modifier.size(22.dp)) },
             singleLine = true, modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
             colors = TextFieldDefaults.colors(
@@ -600,16 +704,21 @@ private fun DrawerContent(
         }
         Spacer(Modifier.height(10.dp))
         Button(onClick = { onNew(kind) }, shape = RoundedCornerShape(25.dp),
-            modifier = Modifier.fillMaxWidth().height(50.dp)) {
-            Icon(Icons.Filled.Add, null, Modifier.size(20.dp))
+            colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = Bg),
+            modifier = Modifier.fillMaxWidth().height(46.dp)) {
+            Icon(PlusOutlineIcon, null, Modifier.size(20.dp))
             Spacer(Modifier.width(6.dp)); Text("New lesson")
         }
         Spacer(Modifier.height(18.dp))
-        Text("SESSIONS", color = Muted, style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
         val filtered = sessions.filter {
             query.isBlank() || it.title.contains(query, ignoreCase = true)
         }
+        if (filtered.isNotEmpty()) Text("SESSIONS", color = Muted,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+        else Text("No sessions yet — start a lesson above.", color = Muted,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
         LazyColumn(Modifier.heightIn(max = 320.dp)) {
             items(filtered, key = { it.id }) { s ->
                 Row(
@@ -621,8 +730,7 @@ private fun DrawerContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        if (s.kind == "practice") Icons.Filled.Edit
-                        else Icons.Filled.Star,
+                        if (s.kind == "practice") DrawingIcon else ChatTabIcon,
                         null, tint = if (s.id == currentId) Accent else Muted,
                         modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(12.dp))
@@ -650,10 +758,10 @@ private fun DrawerContent(
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(25.dp))
             .background(Surface).padding(vertical = 6.dp)) {
             listOf(
-                Triple(Icons.Filled.Star, "Flashcards", "Flashcards"),
-                Triple(Icons.Filled.Edit, "Drawing pad", "Drawing pad"),
-                Triple(Icons.Filled.List, "Coding questions", "Coding questions"),
-                Triple(Icons.Filled.Share, "Knowledge graph", "graph"),
+                Triple(FlashcardsIcon, "Flashcards", "Flashcards"),
+                Triple(DrawingIcon, "Drawing pad", "Drawing pad"),
+                Triple(CodingIcon, "Coding questions", "Coding questions"),
+                Triple(GraphIcon, "Knowledge graph", "graph"),
             ).forEach { (icon, label, path) ->
                 Row(Modifier.fillMaxWidth().height(52.dp).clickable { onSpace(path) }
                     .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -661,7 +769,7 @@ private fun DrawerContent(
                     Spacer(Modifier.width(14.dp))
                     Text(label, color = Ink, style = MaterialTheme.typography.bodyLarge,
                         modifier = Modifier.weight(1f))
-                    Icon(Icons.Filled.KeyboardArrowRight, null, tint = Muted)
+                    Icon(ChevronIcon, null, tint = Muted, modifier = Modifier.size(20.dp))
                 }
             }
         }
@@ -672,7 +780,7 @@ private fun DrawerContent(
             .background(Surface).padding(vertical = 6.dp)) {
             Row(Modifier.fillMaxWidth().height(52.dp).clickable { onProviders() }
                 .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Lock, null, tint = Muted, modifier = Modifier.size(24.dp))
+                Icon(KeyIcon, null, tint = Muted, modifier = Modifier.size(24.dp))
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text("Providers / API keys", color = Ink,
@@ -680,7 +788,7 @@ private fun DrawerContent(
                     Text("Model connectors for lessons", color = Muted,
                         style = MaterialTheme.typography.bodySmall)
                 }
-                Icon(Icons.Filled.KeyboardArrowRight, null, tint = Muted)
+                Icon(ChevronIcon, null, tint = Muted, modifier = Modifier.size(20.dp))
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -689,11 +797,11 @@ private fun DrawerContent(
             .background(Surface).padding(vertical = 6.dp)) {
             Row(Modifier.fillMaxWidth().height(56.dp).clickable { onWeb("/") }
                 .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Settings, null, tint = Muted, modifier = Modifier.size(24.dp))
+                Icon(SettingsIcon, null, tint = Muted, modifier = Modifier.size(24.dp))
                 Spacer(Modifier.width(14.dp))
                 Text("Settings", color = Ink,
                     style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                Icon(Icons.Filled.KeyboardArrowRight, null, tint = Muted)
+                Icon(ChevronIcon, null, tint = Muted, modifier = Modifier.size(20.dp))
             }
         }
         Spacer(Modifier.navigationBarsPadding())
@@ -714,8 +822,6 @@ private fun ChatStream(messages: List<Msg>, streaming: Msg?, sending: Boolean,
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Box(Modifier.shadow(10.dp, CircleShape)) { Logo(72.dp) }
-            Spacer(Modifier.height(20.dp))
             Text("What do you want\nto learn?", color = Ink,
                 style = MaterialTheme.typography.headlineMedium,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -729,11 +835,13 @@ private fun ChatStream(messages: List<Msg>, streaming: Msg?, sending: Boolean,
                 "Quiz me on fractions",
                 "How does the internet work?",
             ).forEach { s ->
-                Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                    .clip(RoundedCornerShape(25.dp)).background(Surface)
+                Box(Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                    .shadow(1.dp, RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(20.dp)).background(Surface)
+                    .border(0.5.dp, Surface2, RoundedCornerShape(20.dp))
                     .clickable { onSuggestion(s) }
-                    .padding(horizontal = 18.dp, vertical = 15.dp)) {
-                    Text(s, color = Ink, style = MaterialTheme.typography.bodyLarge)
+                    .padding(horizontal = 16.dp, vertical = 11.dp)) {
+                    Text(s, color = Ink, style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
@@ -918,12 +1026,12 @@ private fun Composer(enabled: Boolean, text: String, onTextChange: (String) -> U
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 57.dp).shadow(10.dp, RoundedCornerShape(29.dp)).clip(RoundedCornerShape(29.dp))
-                .background(Surface).padding(horizontal = 6.dp, vertical = 4.dp),
+            Modifier.fillMaxWidth().heightIn(min = 57.dp).shadow(2.dp, RoundedCornerShape(29.dp)).clip(RoundedCornerShape(29.dp))
+                .background(Surface).border(0.5.dp, Surface2, RoundedCornerShape(29.dp)).padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
             IconButton(onClick = {}, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Filled.Add, "Attach", tint = Muted)
+                Icon(PlusOutlineIcon, "Attach", tint = Muted)
             }
             TextField(
                 value = text, onValueChange = onTextChange,
@@ -943,7 +1051,7 @@ private fun Composer(enabled: Boolean, text: String, onTextChange: (String) -> U
             )
             if (text.isBlank()) {
                 IconButton(onClick = {}, modifier = Modifier.size(48.dp)) {
-                    Icon(MicIcon, "Dictate", tint = Muted)
+                    Icon(MicOutlineIcon, "Dictate", tint = Muted)
                 }
             } else {
                 IconButton(
@@ -952,7 +1060,7 @@ private fun Composer(enabled: Boolean, text: String, onTextChange: (String) -> U
                 ) {
                     Box(Modifier.size(36.dp).clip(CircleShape).background(Accent),
                         contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.KeyboardArrowUp, "Send", tint = Color.White,
+                        Icon(SendUpIcon, "Send", tint = Color.White,
                             modifier = Modifier.size(20.dp))
                     }
                 }
@@ -1110,14 +1218,21 @@ private fun TabScreen(tab: Tab, sessions: List<Session>, onTopic: (String) -> Un
         Text(title, color = Ink, style = MaterialTheme.typography.headlineMedium)
         Text(sub, color = Muted, style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(vertical = 6.dp))
+        if (sessions.isEmpty()) Text("Sample topics — your lessons replace these.",
+            color = Muted, style = MaterialTheme.typography.bodySmall)
+        else if (tab == Tab.FEED) Text("From your ${sessions.size} sessions",
+            color = Muted, style = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(12.dp))
         when (tab) {
-            Tab.FEED -> listOf(
+            Tab.FEED -> (if (sessions.isNotEmpty())
+                sessions.take(6).map { it.title.ifBlank { "Untitled lesson" } to
+                    it.kind.replaceFirstChar { c -> c.uppercase() } }
+            else listOf(
                 "Negative numbers, finally" to "5 min · Teach",
                 "Photosynthesis in plain words" to "7 min · Teach",
                 "Fractions quiz" to "10 questions · Practice",
                 "How the internet works" to "6 min · Teach",
-            ).forEach { (t, meta) ->
+            )).forEach { (t, meta) ->
                 Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)
                     .clip(RoundedCornerShape(25.dp)).background(Surface)
                     .clickable { onTopic("Teach me: $t") }
@@ -1155,7 +1270,7 @@ private fun TabScreen(tab: Tab, sessions: List<Session>, onTopic: (String) -> Un
                             Text(t, color = Ink,
                                 style = MaterialTheme.typography.titleMedium,
                                 modifier = Modifier.weight(1f))
-                            Text("${(frac * 100).toInt()}%", color = Accent,
+                            Text(if (sessions.isEmpty()) "sample" else "${(frac * 100).toInt()}%", color = Accent,
                                 style = MaterialTheme.typography.labelLarge)
                         }
                         Spacer(Modifier.height(10.dp))
@@ -1187,8 +1302,8 @@ private fun SpaceScreen(name: String, onStart: (String) -> Unit) {
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center) {
-        Logo(72.dp)
-        Spacer(Modifier.height(20.dp))
+        Logo(48.dp)
+        Spacer(Modifier.height(16.dp))
         Text(name, color = Ink, style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(10.dp))
         Text(desc, color = Muted, style = MaterialTheme.typography.bodyMedium,
@@ -1302,7 +1417,7 @@ private fun GraphScreen() {
         }
         TextField(value = query, onValueChange = { query = it }, singleLine = true,
             placeholder = { Text("Search concepts", color = Muted) },
-            leadingIcon = { Icon(Icons.Filled.Search, null, tint = Muted) },
+            leadingIcon = { Icon(SearchOutlineIcon, null, tint = Muted, modifier = Modifier.size(22.dp)) },
             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
             shape = RoundedCornerShape(24.dp),
             colors = TextFieldDefaults.colors(
@@ -1315,7 +1430,7 @@ private fun GraphScreen() {
         val state = rememberTransformableState { zoom, pan, _ ->
             scale = (scale * zoom).coerceIn(0.3f, 4f); offset += pan
         }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(25.dp))
+        BoxWithConstraints(Modifier.fillMaxWidth().height(440.dp).clip(RoundedCornerShape(25.dp))
             .background(Surface)) {
             val density = androidx.compose.ui.platform.LocalDensity.current
             val viewW = with(density) { maxWidth.toPx() }
@@ -1361,21 +1476,47 @@ private fun GraphScreen() {
                     val hit = query.isNotBlank() &&
                         n.label.contains(query, ignoreCase = true)
                     val r = (if (n.id.startsWith("arg_")) 8f else 14f + 5f * (pos.second[n.id] ?: 0)) * eff
-                    drawCircle(if (hit || selected?.id == n.id) Accent else Surface2,
+                    // OG: node = accent token, edge/label = muted-foreground
+                    drawCircle(if (hit || selected?.id == n.id) Accent else Ink,
                         radius = r, center = sp(n.id))
-                    drawCircle(Accent, radius = r, center = sp(n.id),
-                        style = Stroke(width = 2f * eff))
+                    drawCircle(Muted.copy(alpha = 0.55f), radius = r, center = sp(n.id),
+                        style = Stroke(width = 1.5f * eff))
                 }
             }
-            // Labels as overlay text (Canvas text needs paint plumbing)
+            // Labels offset below node radius; iterative collision relax so
+            // neighbouring labels never overlap (screen space, label w~est).
+            val labelPos = remember(nodes, eff, offset, mid, viewW, viewH) {
+                val xs = FloatArray(nodes.size); val ys = FloatArray(nodes.size)
+                nodes.forEachIndexed { i, n ->
+                    val p = pos.first[n.id] ?: Offset.Zero
+                    val r = (if (n.id.startsWith("arg_")) 8f
+                        else 14f + 5f * (pos.second[n.id] ?: 0)) * eff
+                    xs[i] = offset.x + (p.x - mid.x) * eff
+                    ys[i] = offset.y + (p.y - mid.y) * eff + r + 14f * eff
+                }
+                val fs = (13f * eff).coerceIn(11f, 18f)
+                repeat(60) {
+                    for (i in nodes.indices) for (j in i + 1 until nodes.size) {
+                        val wi = nodes[i].label.length * fs * 0.62f
+                        val wj = nodes[j].label.length * fs * 0.62f
+                        val dx = xs[j] - xs[i]; val dy = ys[j] - ys[i]
+                        val needX = (wi + wj) / 2f + 8f; val needY = fs * 1.5f
+                        if (kotlin.math.abs(dx) < needX && kotlin.math.abs(dy) < needY) {
+                            val push = (needY - kotlin.math.abs(dy)) / 2f + 1f
+                            if (dy >= 0) { ys[j] += push; ys[i] -= push }
+                            else { ys[j] -= push; ys[i] += push }
+                        }
+                    }
+                }
+                nodes.mapIndexed { i, n -> n.id to Offset(xs[i], ys[i]) }.toMap()
+            }
             nodes.forEach { n ->
-                val p = pos.first[n.id] ?: Offset.Zero
-                Text(n.label, color = Ink, fontSize = (13f * eff).coerceIn(11f, 18f).sp,
+                val lp = labelPos[n.id] ?: Offset.Zero
+                Text(n.label, color = Muted, fontSize = (13f * eff).coerceIn(11f, 18f).sp,
                     maxLines = 1,
                     modifier = Modifier.align(Alignment.Center)
                         .graphicsLayer {
-                            translationX = offset.x + (p.x - mid.x) * eff
-                            translationY = offset.y + (p.y - mid.y) * eff + 20f * eff
+                            translationX = lp.x; translationY = lp.y
                         })
             }
         }
@@ -1448,7 +1589,7 @@ private fun SettingsSheet(onDismiss: () -> Unit, onProviders: () -> Unit,
                             Text(label, color = Ink,
                                 style = MaterialTheme.typography.bodyLarge,
                                 modifier = Modifier.weight(1f))
-                            Icon(Icons.Filled.KeyboardArrowRight, null, tint = Muted)
+                            Icon(ChevronIcon, null, tint = Muted, modifier = Modifier.size(20.dp))
                         }
                         if (i < rows.size - 1) HorizontalDivider(
                             color = Surface2, modifier = Modifier.padding(start = 54.dp))
@@ -1457,19 +1598,19 @@ private fun SettingsSheet(onDismiss: () -> Unit, onProviders: () -> Unit,
                 Spacer(Modifier.height(16.dp))
             }
             group(listOf(
-                Triple(Icons.Filled.Lock, "Providers / API keys", onProviders),
-                Triple(Icons.Filled.Star, "Model: ${modelLabel ?: "pick"}", onModels),
-                Triple(Icons.Filled.Person, "Appearance: ${ThemeState.mode}", {
+                Triple(KeyIcon, "Providers / API keys", onProviders),
+                Triple(ModelIcon, "Model: ${modelLabel ?: "pick"}", onModels),
+                Triple(AppearanceIcon, "Appearance: ${ThemeState.mode}", {
                     ThemeState.mode = when (ThemeState.mode) {
                         "system" -> "light"; "light" -> "dark"; else -> "system" }
                 }),
             ))
             group(listOf(
-                Triple(Icons.Filled.Info, "Knowledge graph", {}),
-                Triple(Icons.Filled.Share, "Share logs", onShareLogs),
-                Triple(Icons.Filled.Close, "Exit LearnHarness", onExit),
+                Triple(GraphIcon, "Knowledge graph", {}),
+                Triple(ShareOutlineIcon, "Share logs", onShareLogs),
+                Triple(ExitIcon, "Exit LearnHarness", onExit),
             ))
-            Text("LearnHarness 0.9.3-android.6 · on-device Bun server",
+            Text("LearnHarness 0.9.3-android.9 · on-device Bun server",
                 color = Muted, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(start = 4.dp, bottom = 24.dp))
         }

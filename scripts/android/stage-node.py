@@ -190,6 +190,9 @@ def main():
     subprocess.run([sys.executable,
                     os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen-icons.py"),
                     "--repo-root", repo], check=True)
+    subprocess.run([sys.executable,
+                    os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen-fonts.py"),
+                    "--repo-root", repo], check=True)
 
 
 if __name__ == "__main__":

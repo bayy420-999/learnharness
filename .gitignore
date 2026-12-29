@@ -40,5 +40,6 @@ android/local.properties
 android/app/src/main/assets/server-bundle.zip
 android/app/src/main/assets/cert.pem
 android/app/src/main/jniLibs/**/*.so
+android/app/src/main/res/font/*.ttf
 android/app/src/main/res/mipmap-*/ic_launcher*.png
 android/app/src/main/res/drawable-nodpi/splash_logo.png
