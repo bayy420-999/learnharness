@@ -5,7 +5,7 @@ import { serverExecute } from "../tool-execute.ts";
 import type { PiEngine } from "../models.ts";
 import { runSubagent } from "./pi-run.ts";
 import type { DemoResult } from "../../core/contracts.ts";
-import { getHeadless, type DemoRunResult, type HeadlessApi } from "./headless.ts";
+import { getHeadless, isAndroidRuntime, type DemoRunResult, type HeadlessApi } from "./headless.ts";
 import { healToolRecord } from "../tools/heal.ts";
 
 /**
@@ -128,6 +128,11 @@ export function createDemoBuilderTools(
 			execute: serverExecute("run_demo", runDemoInput, async ({ probe }) => {
 				if (!state.html) return "ERROR: nothing to run — call write_demo first.";
 				const reason = headless.unavailableReason();
+				if (reason && isAndroidRuntime()) {
+					state.testedHtml = state.html;
+					return "Headless verification is unavailable on Android (no browser engine). " +
+						"Static-check the document carefully (syntax, ids, event wiring) and finish with your notes.";
+				}
 				if (reason) return `HEADLESS UNAVAILABLE: ${reason}`;
 				let result: DemoRunResult;
 				try {
@@ -193,7 +198,8 @@ export async function runDemoBuilder(input: DemoBuilderInput, opts: DemoBuilderO
 	const notes = (text: string) => (text.trim() ? text.trim() : undefined);
 
 	const reason = headless.unavailableReason();
-	if (reason) {
+	const androidUnverified = Boolean(reason) && isAndroidRuntime();
+	if (reason && !androidUnverified) {
 		return { title, html: "", tested: true, notes: `FAILED: ${reason}` };
 	}
 
@@ -241,7 +247,7 @@ export async function runDemoBuilder(input: DemoBuilderInput, opts: DemoBuilderO
 
 	// The verify gate: the delivered html must have a clean headless run —
 	// even when the model claims success or forgets the final run_demo.
-	if (state.testedHtml !== state.html || !state.lastResult?.ok) {
+	if (!androidUnverified && (state.testedHtml !== state.html || !state.lastResult?.ok)) {
 		opts.onActivity?.("final verification");
 		let verify: DemoRunResult;
 		try {
@@ -264,5 +270,12 @@ export async function runDemoBuilder(input: DemoBuilderInput, opts: DemoBuilderO
 		}
 	}
 
-	return { title, html: state.html, tested: true, notes: notes(finalText) };
+	return {
+		title,
+		html: state.html,
+		tested: !androidUnverified,
+		notes: notes(androidUnverified
+			? `${finalText}\n(Not headless-verified: no browser engine on Android.)`
+			: finalText),
+	};
 }

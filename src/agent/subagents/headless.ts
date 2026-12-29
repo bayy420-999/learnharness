@@ -89,6 +89,13 @@ export interface HeadlessApi {
 /** Test seam — undefined in production. */
 export const headlessOverride: { current?: HeadlessApi } = {};
 
+/** Android shell (LH_ANDROID=1): no Electron helper, no system Chrome.
+ *  SVG (resvg) and PDF (pdfjs+canvas) verification are native and still
+ *  work; only interactive-demo execution needs a browser. */
+export function isAndroidRuntime(): boolean {
+	return process.env.LH_ANDROID === "1";
+}
+
 export function getHeadless(): HeadlessApi {
 	return headlessOverride.current ?? realHeadless;
 }

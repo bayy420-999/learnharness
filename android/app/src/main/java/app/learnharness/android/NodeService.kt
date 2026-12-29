@@ -417,6 +417,13 @@ class NodeService : Service() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        val shareIntent = PendingIntent.getActivity(
+            this, 2,
+            Intent(this, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_SHARE, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("LearnHarness")
             .setContentText(text)
@@ -424,6 +431,7 @@ class NodeService : Service() {
             .setContentIntent(openIntent)
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Open", openIntent).build())
+            .addAction(Notification.Action.Builder(null, "Share logs", shareIntent).build())
             .addAction(Notification.Action.Builder(null, "Exit", exitIntent).build())
             .build()
     }

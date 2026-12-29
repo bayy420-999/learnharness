@@ -1800,4 +1800,100 @@ header.lh-wco-gutter div:has(> [data-testid="recording-sign"]) {
 		opacity: 0.7;
 		pointer-events: none;
 	}
+
+	/* --- v1 ugliness fixes (owner phone test) -------------------- */
+	/* Provider picker: dropdown was wider than the dialog and the
+	   env-var column ran off the right edge. Cap every ancestor
+	   popover, hide the env column on phones. */
+	div:has(> [data-testid="provider-search"]) {
+		max-width: calc(100dvw - 1rem);
+		box-sizing: border-box;
+	}
+	[data-testid="provider-search"],
+	[data-testid="provider-list"] {
+		max-width: 100%;
+		box-sizing: border-box;
+	}
+	[data-testid="provider-list"] button {
+		min-width: 0;
+		min-height: 3rem;
+	}
+	[data-testid="provider-list"] button > span:last-child {
+		display: none;
+	}
+	/* Bottom dock: the container-query "stacked" layout made the
+	   mic stretch tall and stacked model over thinking. Force one
+	   compact row: 48dp mic, flexible truncated model, compact
+	   thinking pill. */
+	.lh-composer-toolbar {
+		flex-wrap: nowrap;
+		gap: 0.5rem;
+		padding-inline: 0.5rem;
+	}
+	.lh-composer-toolbar .lh-composer-actions {
+		flex: 1;
+		min-width: 0;
+		flex-direction: row;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.lh-composer-toolbar .lh-composer-dictation {
+		flex: 0 0 auto;
+	}
+	.lh-composer-toolbar .lh-composer-dictation > button {
+		width: 3rem;
+		height: 3rem;
+		min-height: 3rem;
+		padding-inline: 0;
+		justify-content: center;
+	}
+	.lh-composer-toolbar .lh-dictate-label {
+		display: none;
+	}
+	.lh-composer-toolbar .lh-composer-model {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: row;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.lh-composer-toolbar .lh-composer-model > button {
+		min-height: 3rem;
+		height: 3rem;
+		min-width: 0;
+	}
+	.lh-composer-toolbar .lh-composer-model > button:first-of-type {
+		flex: 1;
+	}
+	.lh-composer-toolbar .lh-composer-model > button:first-of-type > span:first-child {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.lh-composer-toolbar .lh-composer-model > button:last-of-type {
+		flex: 0 0 auto;
+	}
+	/* Top bar: PLAN/STRUCTURE pills + spinner clipped at right.
+	   Shrink pills, title truncates, nothing clips. */
+	header.lh-wco-gutter {
+		gap: 0.375rem;
+		overflow-x: clip;
+	}
+	header.lh-wco-gutter > * {
+		flex-shrink: 0;
+	}
+	header.lh-wco-gutter .font-title {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	header.lh-wco-gutter button {
+		padding-inline: 0.625rem;
+		font-size: 0.75rem;
+		white-space: nowrap;
+	}
 }

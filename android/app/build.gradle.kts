@@ -13,8 +13,8 @@ android {
         applicationId = "app.learnharness.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.9.3-android.2"
+        versionCode = 3
+        versionName = "0.9.3-android.3"
         ndk {
             abiFilters += "arm64-v8a"
         }

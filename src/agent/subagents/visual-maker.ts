@@ -17,7 +17,7 @@ import type { LearnerImage } from "../tools/learner-image.ts";
 import type { PdfFigureImage, PdfFigureSource } from "../tools/pdf-figure.ts";
 import { embedLearnerImage, LEARNER_IMAGE_HREF } from "../../core/learner-image-svg.ts";
 import { annotationPlacementProblem } from "./annotation-svg.ts";
-import { getHeadless, type HeadlessApi } from "./headless.ts";
+import { getHeadless, isAndroidRuntime, type HeadlessApi } from "./headless.ts";
 
 /**
  * The visual-maker sub-agent (vision §2.5): authors ONE precise SVG from a
@@ -216,7 +216,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 	const maxIterations = opts.maxIterations;
 
 	const reason = headless.unavailableReason();
-	if (reason) {
+	if (reason && !isAndroidRuntime()) {
 		return { svg: "", notes: `FAILED: ${reason}` };
 	}
 

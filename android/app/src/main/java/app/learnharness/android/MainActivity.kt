@@ -22,6 +22,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 
@@ -33,6 +34,7 @@ class MainActivity : Activity() {
 
     private lateinit var webView: WebView
     private lateinit var statusView: TextView
+    private lateinit var splashActions: LinearLayout
     private val handler = Handler(Looper.getMainLooper())
     private var loadedPort = 0
 
@@ -104,6 +106,7 @@ class MainActivity : Activity() {
                     AppLog.log("webview page finished: $url")
                     AppLog.mark("page load finished")
                     statusView.visibility = View.GONE
+                    splashActions.visibility = View.GONE
                 }
                 override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                     AppLog.log("webview error url=${request?.url} code=${error?.errorCode} desc=${error?.description}")
@@ -118,39 +121,32 @@ class MainActivity : Activity() {
         }
         root.addView(webView, FrameLayout.LayoutParams(-1, -1))
         root.addView(statusView, FrameLayout.LayoutParams(-1, -1))
-        // Persistent small "Share logs" affordance (visible over splash and WebView).
-        val shareButton = Button(this).apply {
-            text = "Share logs"
-            textSize = 12f
-            alpha = 0.85f
-            setOnClickListener { shareLogs() }
+        // Exit / Share logs live ONLY on the splash+error screen (hidden
+        // once the UI loads — persistent overlays covered the composer).
+        // While running they are notification actions: Open/Share logs/Exit.
+        splashActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            addView(Button(this@MainActivity).apply {
+                text = "Share logs"; textSize = 13f
+                setOnClickListener { shareLogs() }
+            })
+            addView(Button(this@MainActivity).apply {
+                text = "Exit"; textSize = 13f
+                setOnClickListener { exitApp("splash Exit button") }
+            })
         }
-        val btnParams = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply {
-            gravity = Gravity.BOTTOM or Gravity.END
-            setMargins(0, 0, 24, 24)
-        }
-        root.addView(shareButton, btnParams)
-        val exitButton = Button(this).apply {
-            text = "Exit"
-            textSize = 12f
-            alpha = 0.85f
-            setOnClickListener { exitApp("in-app Exit button") }
-        }
-        val exitParams = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply {
-            gravity = Gravity.BOTTOM or Gravity.START
-            setMargins(24, 0, 0, 24)
-        }
-        root.addView(exitButton, exitParams)
+        root.addView(splashActions, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.BOTTOM
+            setMargins(24, 0, 24, 48)
+        })
         setContentView(root)
 
         if (intent?.getBooleanExtra(EXTRA_EXIT, false) == true) {
             exitApp("notification Exit")
             return
         }
+        if (intent?.getBooleanExtra(EXTRA_SHARE, false) == true) shareLogs()
         ContextCompat.startForegroundService(this, Intent(this, NodeService::class.java))
         handler.post(poll)
     }
@@ -159,6 +155,7 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.getBooleanExtra(EXTRA_EXIT, false)) exitApp("notification Exit (onNewIntent)")
+        if (intent.getBooleanExtra(EXTRA_SHARE, false)) shareLogs()
     }
 
     /** Explicit exit: stop service (kills Bun, frees port), finish activity. */
@@ -191,6 +188,7 @@ class MainActivity : Activity() {
 
     companion object {
         const val EXTRA_EXIT = "app.learnharness.android.EXIT"
+        const val EXTRA_SHARE = "app.learnharness.android.SHARE_LOGS"
     }
 
     @Deprecated("Deprecated in Java")
