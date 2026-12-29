@@ -17,7 +17,8 @@ import sys
 try:
     from PIL import Image, ImageDraw
 except ImportError:
-    subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "pillow"],
+    subprocess.run([sys.executable, "-m", "pip", "install", "--quiet",
+                    "--break-system-packages", "pillow"],
                    check=True)
     from PIL import Image, ImageDraw
 
