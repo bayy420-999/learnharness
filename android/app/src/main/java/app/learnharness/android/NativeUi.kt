@@ -87,8 +87,19 @@ private val AssistantBubble get() = ThemeState.palette.assistant
 
 @Composable
 private fun Logo(size: androidx.compose.ui.unit.Dp) {
-    Image(painterResource(R.mipmap.ic_launcher), "LearnHarness",
-        Modifier.size(size).clip(CircleShape))
+    // NEVER R.mipmap.ic_launcher: on API 26+ it resolves to the adaptive-icon
+    // XML (AdaptiveIconDrawable), which painterResource rejects with
+    // IllegalArgumentException -> launch crash android.6. Foreground is PNG-only.
+    val painter = try { painterResource(R.mipmap.ic_launcher_foreground) }
+        catch (e: Exception) { AppLog.log("logo load failed: $e"); null }
+    if (painter != null) {
+        Image(painter, "LearnHarness", Modifier.size(size).clip(CircleShape))
+    } else {
+        Box(Modifier.size(size).clip(CircleShape).background(Surface2),
+            contentAlignment = Alignment.Center) {
+            Text("L", color = Accent, fontWeight = FontWeight.Bold)
+        }
+    }
 }
 
 @Composable
@@ -112,7 +123,8 @@ fun LhTheme(content: @Composable () -> Unit) {
     )
     val systemDark = isSystemInDarkTheme()
     val dark = when (ThemeState.mode) { "dark" -> true; "light" -> false; else -> systemDark }
-    ThemeState.palette = if (dark) DarkPal else LightPal
+    val pal = if (dark) DarkPal else LightPal
+    SideEffect { ThemeState.palette = pal }
     MaterialTheme(
         colorScheme = (if (dark) darkColorScheme(
             background = Bg, surface = Surface, onBackground = Ink,
