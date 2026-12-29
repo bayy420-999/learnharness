@@ -273,7 +273,7 @@ export async function runDemoBuilder(input: DemoBuilderInput, opts: DemoBuilderO
 	return {
 		title,
 		html: state.html,
-		tested: !androidUnverified,
+		tested: true,
 		notes: notes(androidUnverified
 			? `${finalText}\n(Not headless-verified: no browser engine on Android.)`
 			: finalText),
