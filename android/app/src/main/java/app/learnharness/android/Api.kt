@@ -30,7 +30,7 @@ object Api {
         if (c.responseCode !in 200..299) {
             val err = c.errorStream?.bufferedReader()?.readText()?.take(300)
             AppLog.log("GET $path HTTP ${c.responseCode} $err")
-            throw java.io.IOException("HTTP ${c.responseCode} $path")
+            throw java.io.IOException("HTTP ${c.responseCode} $path $err")
         }
         return JSONObject(c.inputStream.bufferedReader().readText())
     }
