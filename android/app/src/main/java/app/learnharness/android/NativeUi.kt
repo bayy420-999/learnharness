@@ -45,7 +45,8 @@ private val Surface2 = Color(0xFF26262B)
 private val Ink = Color(0xFFF2F0EB)
 private val Muted = Color(0xFF9C9A94)
 private val Accent = Color(0xFFF5C518)
-private val Bubble = Color(0xFF2E2E34)
+private val Bubble = Color(0xFF2E3A4A) // user: tinted (Muse pale-blue role, dark)
+private val AssistantBubble = Color(0xFF232327) // assistant: gray (Muse #E9EAEB role, dark)
 
 @Composable
 fun LhTheme(content: @Composable () -> Unit) {
@@ -379,7 +380,7 @@ private fun ChatStream(messages: List<Msg>, streaming: Msg?, sending: Boolean, m
     LazyColumn(
         state = state, modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(all) { m -> MessageRow(m) }
         if (sending && streaming == null) item {
@@ -396,14 +397,18 @@ private fun MessageRow(m: Msg) {
     if (m.role == "user") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Box(
-                Modifier.widthIn(max = 300.dp)
-                    .clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp))
+                Modifier.fillMaxWidth(0.85f)
+                    .clip(RoundedCornerShape(20.dp))
                     .background(Bubble).padding(horizontal = 14.dp, vertical = 10.dp),
             ) { Text(m.text, color = Ink, fontSize = 15.sp, lineHeight = 21.sp) }
         }
         return
     }
-    Column(Modifier.fillMaxWidth()) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+    Column(
+        Modifier.fillMaxWidth(0.92f).clip(RoundedCornerShape(20.dp))
+            .background(AssistantBubble).padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
         if (m.thinking.isNotBlank()) {
             var open by remember { mutableStateOf(false) }
             Text(
@@ -430,6 +435,7 @@ private fun MessageRow(m: Msg) {
                 }
             }
         }
+    }
     }
 }
 
@@ -514,10 +520,10 @@ private fun Composer(enabled: Boolean, modelLabel: String?,
     var text by remember { mutableStateOf("") }
     Column(
         Modifier.fillMaxWidth().imePadding().navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(28.dp))
                 .background(Surface).padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
@@ -526,7 +532,7 @@ private fun Composer(enabled: Boolean, modelLabel: String?,
             }
             TextField(
                 value = text, onValueChange = { text = it },
-                placeholder = { Text("Ask, answer, or steer the lesson…", color = Muted) },
+                placeholder = { Text("Message", color = Muted) },
                 enabled = enabled, maxLines = 6, modifier = Modifier.weight(1f),
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent,
