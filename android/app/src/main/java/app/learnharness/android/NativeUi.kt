@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -1577,7 +1578,7 @@ private fun DrawingSpace() {
     Box(Modifier.fillMaxWidth().height(420.dp).clip(RoundedCornerShape(25.dp))
         .background(Surface).border(0.5.dp, Surface2, RoundedCornerShape(25.dp))) {
         Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
-            androidx.compose.foundation.gestures.detectDragGestures(
+            detectDragGestures(
                 onDragStart = { current = listOf(it) },
                 onDrag = { change, _ -> current = current + change.position },
                 onDragEnd = { if (current.size > 1) strokes = strokes + listOf(current); current = emptyList() },
