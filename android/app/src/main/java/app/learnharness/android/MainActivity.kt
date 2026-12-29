@@ -38,6 +38,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             LhTheme {
                 NativeApp(
+                    onRetryServer = {
+                        AppLog.log("retry server requested from UI")
+                        ContextCompat.startForegroundService(
+                            this, Intent(this, NodeService::class.java))
+                    },
                     onShareLogs = { shareLogs() },
                     onExit = { exitApp("native overflow Exit") },
                     webFallback = { path -> WebFallback(path) },

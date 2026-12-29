@@ -29,6 +29,7 @@ class NodeService : Service() {
     private var nodeProcess: Process? = null
     @Volatile private var currentPort = 0
     @Volatile private var stopping = false
+    @Volatile private var supervisorRunning = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -38,7 +39,7 @@ class NodeService : Service() {
         AppLog.mark("service onCreate")
         AppLog.log("NodeService onCreate")
         startForeground(NOTIF_ID, buildNotification("Starting LearnHarness server…"))
-        thread(name = "lh-node-supervisor") { supervise() }
+        startSupervisor()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -58,8 +59,13 @@ class NodeService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        // Reopening the app while the service is alive reuses the running
-        // server: onCreate/supervise only run once per service instance.
+        // Reopening reuses the live server; Retry after ERROR restarts
+        // the supervisor (it exits after MAX_RESTARTS / fatal failure).
+        if (!supervisorRunning && nodeProcess?.isAlive != true) {
+            stopping = false
+            AppLog.log("supervisor not running; restarting on start command")
+            startSupervisor()
+        }
         return START_STICKY
     }
 
@@ -96,6 +102,14 @@ class NodeService : Service() {
             runCatching { proc.waitFor(KILL_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) }
         }
         AppLog.log("killProcess($why): exit code=${runCatching { proc.exitValue() }.getOrNull()}")
+    }
+
+    private fun startSupervisor() {
+        if (supervisorRunning) return
+        supervisorRunning = true
+        thread(name = "lh-node-supervisor") {
+            try { supervise() } finally { supervisorRunning = false }
+        }
     }
 
     private fun supervise() {
@@ -151,6 +165,19 @@ class NodeService : Service() {
         // Loopback token guard is M1 (PRD A4); token is generated/passed now so
         // the shell contract exists. Server does not enforce it yet in spike.
         env["LH_ANDROID_TOKEN"] = token
+        // x86_64 emulator + arm64 ndk_translation: Bun/JSC JIT emits
+        // instructions the translator SIGILLs on (~0.2s after listen,
+        // Revyl Pixel 7 verified 2026-12-29). Interpreter-only there;
+        // real arm64 hardware keeps JIT.
+        val abis = android.os.Build.SUPPORTED_ABIS.joinToString(",")
+        AppLog.log("supported ABIs: $abis")
+        if (android.os.Build.SUPPORTED_ABIS.firstOrNull()?.startsWith("x86") == true) {
+            env["JSC_useJIT"] = "0"
+            env["BUN_JSC_useJIT"] = "0"
+            env["JSC_useDFGJIT"] = "0"
+            env["JSC_useFTLJIT"] = "0"
+            AppLog.log("x86 primary ABI: JSC JIT disabled for Bun")
+        }
         env["HOME"] = filesDir.absolutePath
         env["TMPDIR"] = cacheDir.absolutePath
         env["SHELL"] = "/system/bin/sh"
@@ -175,6 +202,7 @@ class NodeService : Service() {
         // Health check until HTTP responds or process dies.
         val deadline = System.currentTimeMillis() + BOOT_TIMEOUT_MS
         var attempt = 0
+        var consecutiveOk = 0
         while (!stopping && System.currentTimeMillis() < deadline) {
             if (nodeProcess?.isAlive != true) {
                 AppLog.log("bun process died during health check after $attempt attempts")
@@ -185,7 +213,11 @@ class NodeService : Service() {
             if (attempt <= 20 || attempt % 10 == 0 || code in 200..499) {
                 AppLog.log("health attempt $attempt -> HTTP $code")
             }
-            if (code in 200..499) {
+            // Sustained health only: Bun under arm64 translation listened
+            // briefly then SIGILLed; a single 200 flipped UI to READY on a
+            // dead server. Require 3 consecutive OK + process alive.
+            consecutiveOk = if (code in 200..499) consecutiveOk + 1 else 0
+            if (consecutiveOk >= 3 && nodeProcess?.isAlive == true) {
                 AppLog.mark("first HTTP $code")
                 setPhase(ServerState.Phase.READY, "Ready on 127.0.0.1:$port")
                 logRss("at READY")

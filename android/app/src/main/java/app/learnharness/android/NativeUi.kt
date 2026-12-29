@@ -1,7 +1,13 @@
 package app.learnharness.android
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,6 +25,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -54,14 +64,51 @@ private val AssistantBubble = Color(0xFF232327) // assistant: gray (Muse #E9EAEB
 
 @Composable
 fun LhTheme(content: @Composable () -> Unit) {
+    // Muse type anatomy: 16-17sp body, tight tracking, strong hierarchy.
+    val type = Typography(
+        headlineMedium = TextStyle(fontSize = 26.sp, lineHeight = 32.sp,
+            fontWeight = FontWeight.Bold, letterSpacing = (-0.02).em),
+        titleLarge = TextStyle(fontSize = 20.sp, lineHeight = 25.sp,
+            fontWeight = FontWeight.Bold, letterSpacing = (-0.015).em),
+        titleMedium = TextStyle(fontSize = 17.sp, lineHeight = 22.sp,
+            fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em),
+        bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 22.sp,
+            letterSpacing = (-0.005).em),
+        bodyMedium = TextStyle(fontSize = 15.sp, lineHeight = 20.sp),
+        bodySmall = TextStyle(fontSize = 13.sp, lineHeight = 17.sp),
+        labelLarge = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+        labelMedium = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+        labelSmall = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold,
+            letterSpacing = 0.08.em),
+    )
     MaterialTheme(
         colorScheme = darkColorScheme(
             background = Bg, surface = Surface, onBackground = Ink,
-            onSurface = Ink, primary = Accent, onPrimary = Color.Black,
+            onSurface = Ink, primary = Accent, onPrimary = Color.White,
             surfaceVariant = Surface2, onSurfaceVariant = Muted,
         ),
+        typography = type,
         content = content,
     )
+}
+
+/** Floating circular button (Muse top bar): 48dp, surface, hairline,
+ *  shadow, spring press scale (BouncyNode equivalent). */
+@Composable
+private fun FloatingCircle(icon: androidx.compose.ui.graphics.vector.ImageVector,
+                           desc: String, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.88f else 1f,
+        spring(dampingRatio = 0.45f, stiffness = 500f), label = "press")
+    Box(
+        Modifier.size(48.dp).scale(scale)
+            .shadow(8.dp, CircleShape)
+            .clip(CircleShape).background(Surface)
+            .border(0.5.dp, Surface2, CircleShape)
+            .clickable(interactionSource = interaction, indication = null) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, desc, tint = Ink, modifier = Modifier.size(22.dp)) }
 }
 
 enum class Screen { CHAT, WEB }
@@ -96,7 +143,7 @@ private val MicIcon: ImageVector = ImageVector.Builder(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NativeApp(onShareLogs: () -> Unit, onExit: () -> Unit, webFallback: @Composable (String) -> Unit) {
+fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> Unit, webFallback: @Composable (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var ready by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Starting…") }
@@ -128,19 +175,23 @@ fun NativeApp(onShareLogs: () -> Unit, onExit: () -> Unit, webFallback: @Composa
             .onFailure { error = "Couldn't load session: ${it.message}" }
     }
 
-    // Poll server state; load sessions once READY (splash -> native, no WebView)
+    var composerText by remember { mutableStateOf("") }
+    // Poll server state CONTINUOUSLY: if Bun dies after READY (SIGILL on
+    // translated emulator), fall back to boot/error screen instead of a
+    // dead home screen with connection-refused sheets.
     LaunchedEffect(Unit) {
         while (true) {
             status = ServerState.message.ifEmpty { "Starting…" }
-            if (ServerState.phase == ServerState.Phase.READY && ServerState.port > 0) {
-                if (!ready) {
-                    ready = true
-                    refreshSessions()
-                    sessions.firstOrNull()?.let { openSession(it) }
-                }
-                break
+            val isReady = ServerState.phase == ServerState.Phase.READY &&
+                ServerState.port > 0
+            if (isReady && !ready) {
+                ready = true
+                refreshSessions()
+                if (current == null) sessions.firstOrNull()?.let { openSession(it) }
+            } else if (!isReady && ready) {
+                ready = false
+                AppLog.log("server left READY phase=${ServerState.phase}; boot screen")
             }
-            if (ServerState.phase == ServerState.Phase.ERROR) break
             delay(400)
         }
     }
@@ -180,15 +231,33 @@ fun NativeApp(onShareLogs: () -> Unit, onExit: () -> Unit, webFallback: @Composa
 
     if (!ready) {
         Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("LearnHarness", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(16.dp))
+            Column(horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(horizontal = 32.dp)) {
+                Box(Modifier.size(84.dp).shadow(12.dp, CircleShape).clip(CircleShape)
+                    .background(Surface), contentAlignment = Alignment.Center) {
+                    Text("L", color = Accent, fontSize = 38.sp,
+                        fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(20.dp))
+                Text("LearnHarness", color = Ink,
+                    style = MaterialTheme.typography.headlineMedium)
+                Spacer(Modifier.height(10.dp))
                 if (ServerState.phase == ServerState.Phase.ERROR) {
-                    Text(status, color = Color(0xFFFF8A80), modifier = Modifier.padding(24.dp))
+                    Text("Server couldn't start", color = Ink,
+                        style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(6.dp))
+                    Text(status, color = Muted,
+                        style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(20.dp))
+                    Button(onClick = onRetryServer, shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.height(50.dp).fillMaxWidth(0.7f)) {
+                        Text("Retry")
+                    }
                 } else {
-                    CircularProgressIndicator(color = Accent)
-                    Spacer(Modifier.height(12.dp))
-                    Text(status, color = Muted)
+                    CircularProgressIndicator(color = Accent, strokeWidth = 3.dp)
+                    Spacer(Modifier.height(14.dp))
+                    Text(status, color = Muted,
+                        style = MaterialTheme.typography.bodyMedium)
                 }
                 Spacer(Modifier.height(24.dp))
                 Row {
@@ -203,7 +272,9 @@ fun NativeApp(onShareLogs: () -> Unit, onExit: () -> Unit, webFallback: @Composa
     ModalNavigationDrawer(
         drawerState = drawer,
         drawerContent = {
-            ModalDrawerSheet(drawerContainerColor = Surface, modifier = Modifier.width(320.dp)) {
+            ModalDrawerSheet(drawerContainerColor = Bg,
+                drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
+                modifier = Modifier.fillMaxWidth(0.81f).widthIn(max = 331.dp)) {
                 DrawerContent(
                     sessions = sessions,
                     currentId = current?.id,
@@ -233,31 +304,50 @@ fun NativeApp(onShareLogs: () -> Unit, onExit: () -> Unit, webFallback: @Composa
         Scaffold(
             containerColor = Bg,
             topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Bg),
-                    navigationIcon = {
-                        IconButton(onClick = { scope.launch { drawer.open() } }) {
-                            Icon(Icons.Filled.Menu, "Sessions", tint = Ink)
+                // Muse anatomy: no app-bar background; floating circles +
+                // centered avatar/title chip overlapping the stream.
+                Box(
+                    Modifier.fillMaxWidth().statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    FloatingCircle(Icons.Filled.Menu, "Sessions") {
+                        scope.launch { drawer.open() }
+                    }
+                    Column(
+                        Modifier.align(Alignment.TopCenter),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(Modifier.size(44.dp).shadow(8.dp, CircleShape)
+                            .clip(CircleShape).background(Surface)
+                            .border(0.5.dp, Surface2, CircleShape),
+                            contentAlignment = Alignment.Center) {
+                            Text("L", color = Accent, fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold)
                         }
-                    },
-                    title = {
-                        Text(
-                            if (screen == Screen.WEB) "LearnHarness (web)"
-                            else current?.title ?: "LearnHarness",
-                            color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-                        )
-                    },
-                    actions = {
+                        Spacer(Modifier.height(4.dp))
+                        Box(Modifier.shadow(6.dp, RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(14.dp)).background(Surface)
+                            .padding(horizontal = 12.dp, vertical = 3.dp)) {
+                            Text(
+                                if (screen == Screen.WEB) "LearnHarness (web)"
+                                else current?.title?.takeIf { it.isNotBlank() }
+                                    ?: "LearnHarness",
+                                color = Ink, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.widthIn(max = 180.dp),
+                            )
+                        }
+                    }
+                    Row(Modifier.align(Alignment.TopEnd),
+                        verticalAlignment = Alignment.CenterVertically) {
                         if (screen == Screen.WEB) {
                             TextButton(onClick = { screen = Screen.CHAT }) {
                                 Text("Native", color = Accent)
                             }
                         }
                         var menu by remember { mutableStateOf(false) }
-                        IconButton(onClick = { menu = true }) {
-                            Icon(Icons.Filled.MoreVert, "More", tint = Ink)
-                        }
+                        FloatingCircle(Icons.Filled.MoreVert, "More") { menu = true }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text("Providers / API keys") },
                                 onClick = { menu = false; showProviders = true })
@@ -270,8 +360,8 @@ fun NativeApp(onShareLogs: () -> Unit, onExit: () -> Unit, webFallback: @Composa
                             DropdownMenuItem(text = { Text("Exit") },
                                 onClick = { menu = false; onExit() })
                         }
-                    },
-                )
+                    }
+                }
             },
         ) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
@@ -282,6 +372,7 @@ fun NativeApp(onShareLogs: () -> Unit, onExit: () -> Unit, webFallback: @Composa
                         ChatStream(
                             messages = messages, streaming = streaming,
                             sending = sending, modifier = Modifier.weight(1f),
+                            onSuggestion = { composerText = it },
                         )
                         error?.let {
                             Text(it, color = Color(0xFFFF8A80),
@@ -290,9 +381,11 @@ fun NativeApp(onShareLogs: () -> Unit, onExit: () -> Unit, webFallback: @Composa
                         }
                         Composer(
                             enabled = current != null && !sending,
+                            text = composerText,
+                            onTextChange = { composerText = it },
                             modelLabel = modelLabel,
                             onModel = { showModels = true },
-                            onSend = { send(it) },
+                            onSend = { send(it); composerText = "" },
                         )
                     }
                 }
@@ -328,54 +421,89 @@ private fun DrawerContent(
 ) {
     var query by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf("teach") }
-    Column(Modifier.fillMaxHeight().padding(12.dp)) {
-        Text("LearnHarness", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(8.dp))
-        OutlinedTextField(
+    Column(Modifier.fillMaxHeight().statusBarsPadding()
+        .padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(44.dp).clip(CircleShape).background(Surface),
+                contentAlignment = Alignment.Center) {
+                Text("L", color = Accent, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text("LearnHarness", color = Ink,
+                    style = MaterialTheme.typography.titleLarge)
+                Text("On-device tutor", color = Muted,
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        TextField(
             value = query, onValueChange = { query = it },
-            placeholder = { Text("Search sessions", color = Muted) },
+            placeholder = { Text("Search", color = Muted) },
             leadingIcon = { Icon(Icons.Filled.Search, null, tint = Muted) },
             singleLine = true, modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = Surface, unfocusedContainerColor = Surface,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                focusedTextColor = Ink, unfocusedTextColor = Ink),
         )
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            listOf("teach" to "TEACH", "practice" to "PRACTICE").forEach { (k, label) ->
-                FilterChip(
-                    selected = kind == k, onClick = { kind = k },
-                    label = { Text(label, fontSize = 12.sp) },
-                    modifier = Modifier.padding(end = 8.dp),
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            Button(onClick = { onNew(kind) }, shape = RoundedCornerShape(24.dp)) {
-                Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Text("New")
+        Spacer(Modifier.height(14.dp))
+        // Segmented TEACH/PRACTICE + New, grouped card anatomy
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(25.dp))
+            .background(Surface).padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            listOf("teach" to "Teach", "practice" to "Practice").forEach { (k, label) ->
+                Box(Modifier.weight(1f).height(42.dp)
+                    .clip(RoundedCornerShape(21.dp))
+                    .background(if (kind == k) Surface2 else Color.Transparent)
+                    .clickable { kind = k },
+                    contentAlignment = Alignment.Center) {
+                    Text(label, color = if (kind == k) Ink else Muted,
+                        style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
+        Button(onClick = { onNew(kind) }, shape = RoundedCornerShape(25.dp),
+            modifier = Modifier.fillMaxWidth().height(50.dp)) {
+            Icon(Icons.Filled.Add, null, Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp)); Text("New lesson")
+        }
+        Spacer(Modifier.height(18.dp))
+        Text("SESSIONS", color = Muted, style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
         val filtered = sessions.filter {
             query.isBlank() || it.title.contains(query, ignoreCase = true)
         }
         LazyColumn(Modifier.weight(1f)) {
             items(filtered, key = { it.id }) { s ->
                 Row(
-                    Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (s.id == currentId) Surface2 else Color.Transparent)
+                    Modifier.fillMaxWidth().heightIn(min = 60.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (s.id == currentId) Surface else Color.Transparent)
                         .clickable { onPick(s) }
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Icon(
+                        if (s.kind == "practice") Icons.Filled.Edit
+                        else Icons.Filled.Star,
+                        null, tint = if (s.id == currentId) Accent else Muted,
+                        modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(s.title, color = Ink, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
+                        Text(s.title.ifBlank { "Untitled lesson" }, color = Ink,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodyLarge)
                         Text(
                             buildString {
-                                append(s.kind)
+                                append(s.kind.replaceFirstChar { it.uppercase() })
                                 if (s.pendingQuestion) append(" · question waiting")
                                 if (s.busy) append(" · running")
                             },
-                            color = Muted, fontSize = 12.sp,
+                            color = Muted, style = MaterialTheme.typography.bodySmall,
                         )
                     }
                     if (s.busy) CircularProgressIndicator(
@@ -383,39 +511,84 @@ private fun DrawerContent(
                 }
             }
         }
-        HorizontalDivider(color = Surface2)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = onProviders) {
-                Icon(Icons.Filled.Lock, null, tint = Muted, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp)); Text("Providers", color = Muted)
+        Spacer(Modifier.height(8.dp))
+        // Profile footer card (Muse drawer bottom)
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(25.dp))
+            .background(Surface).padding(vertical = 6.dp)) {
+            Row(Modifier.fillMaxWidth().height(56.dp).clickable { onProviders() }
+                .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Lock, null, tint = Muted, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(14.dp))
+                Text("Providers / API keys", color = Ink,
+                    style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Icon(Icons.Filled.KeyboardArrowRight, null, tint = Muted)
             }
-            TextButton(onClick = { onWeb("/") }) {
-                Icon(Icons.Filled.Settings, null, tint = Muted, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp)); Text("Settings", color = Muted)
+            Row(Modifier.fillMaxWidth().height(56.dp).clickable { onWeb("/") }
+                .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Settings, null, tint = Muted, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(14.dp))
+                Text("Settings", color = Ink,
+                    style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Icon(Icons.Filled.KeyboardArrowRight, null, tint = Muted)
             }
         }
+        Spacer(Modifier.navigationBarsPadding())
     }
 }
 
 @Composable
-private fun ChatStream(messages: List<Msg>, streaming: Msg?, sending: Boolean, modifier: Modifier) {
+private fun ChatStream(messages: List<Msg>, streaming: Msg?, sending: Boolean,
+                       modifier: Modifier, onSuggestion: (String) -> Unit = {}) {
     val state = rememberLazyListState()
     val all = if (streaming != null) messages + streaming else messages
     LaunchedEffect(all.size, streaming?.text?.length) {
         if (all.isNotEmpty()) state.animateScrollToItem(all.size - 1)
     }
     if (all.isEmpty()) {
-        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Text("What do you want to learn?", color = Muted, fontSize = 18.sp)
+        Column(
+            modifier.fillMaxWidth().padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Box(Modifier.size(72.dp).shadow(10.dp, CircleShape).clip(CircleShape)
+                .background(Surface), contentAlignment = Alignment.Center) {
+                Text("L", color = Accent, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(20.dp))
+            Text("What do you want\nto learn?", color = Ink,
+                style = MaterialTheme.typography.headlineMedium,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Spacer(Modifier.height(10.dp))
+            Text("Pick a topic — I'll teach it step by step.",
+                color = Muted, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(24.dp))
+            listOf(
+                "Teach me how negative numbers work",
+                "Explain photosynthesis simply",
+                "Quiz me on fractions",
+                "How does the internet work?",
+            ).forEach { s ->
+                Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                    .clip(RoundedCornerShape(25.dp)).background(Surface)
+                    .clickable { onSuggestion(s) }
+                    .padding(horizontal = 18.dp, vertical = 15.dp)) {
+                    Text(s, color = Ink, style = MaterialTheme.typography.bodyLarge)
+                }
+            }
         }
         return
     }
     LazyColumn(
         state = state, modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        items(all) { m -> MessageRow(m) }
+        itemsIndexed(all) { i, m ->
+            val groupStart = i == 0 || all[i - 1].role != m.role
+            Box(Modifier.padding(top = if (groupStart && i > 0) 10.dp else 0.dp)) {
+                MessageRow(m)
+            }
+        }
         if (sending && streaming == null) item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(16.dp), color = Accent, strokeWidth = 2.dp)
@@ -431,16 +604,16 @@ private fun MessageRow(m: Msg) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Box(
                 Modifier.fillMaxWidth(0.85f)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Bubble).padding(horizontal = 14.dp, vertical = 10.dp),
-            ) { Text(m.text, color = Ink, fontSize = 15.sp, lineHeight = 21.sp) }
+                    .clip(RoundedCornerShape(21.dp))
+                    .background(Bubble).padding(horizontal = 16.dp, vertical = 12.dp),
+            ) { Text(m.text, color = Ink, style = MaterialTheme.typography.bodyLarge) }
         }
         return
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
     Column(
-        Modifier.fillMaxWidth(0.92f).clip(RoundedCornerShape(20.dp))
-            .background(AssistantBubble).padding(horizontal = 14.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth(0.88f).clip(RoundedCornerShape(21.dp))
+            .background(AssistantBubble).padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         if (m.thinking.isNotBlank()) {
             var open by remember { mutableStateOf(false) }
@@ -517,7 +690,7 @@ private fun Markdown(text: String) {
 @Composable
 private fun CodeBlock(text: String) {
     Box(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
             .background(Color(0xFF0D0D0F))
             .horizontalScroll(rememberScrollState()).padding(12.dp),
     ) {
@@ -567,15 +740,15 @@ private fun inlineMd(s: String): AnnotatedString = buildAnnotatedString {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Composer(enabled: Boolean, modelLabel: String?,
+private fun Composer(enabled: Boolean, text: String, onTextChange: (String) -> Unit,
+                     modelLabel: String?,
                      onModel: () -> Unit, onSend: (String) -> Unit) {
-    var text by remember { mutableStateOf("") }
     Column(
         Modifier.fillMaxWidth().imePadding().navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(28.dp))
+            Modifier.fillMaxWidth().heightIn(min = 57.dp).shadow(10.dp, RoundedCornerShape(29.dp)).clip(RoundedCornerShape(29.dp))
                 .background(Surface).padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
@@ -583,8 +756,9 @@ private fun Composer(enabled: Boolean, modelLabel: String?,
                 Icon(Icons.Filled.Add, "Attach", tint = Muted)
             }
             TextField(
-                value = text, onValueChange = { text = it },
-                placeholder = { Text("Message", color = Muted) },
+                value = text, onValueChange = onTextChange,
+                placeholder = { Text("Message", color = Muted, style = MaterialTheme.typography.bodyLarge) },
+                textStyle = MaterialTheme.typography.bodyLarge,
                 enabled = enabled, maxLines = 6, modifier = Modifier.weight(1f),
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent,
@@ -601,26 +775,31 @@ private fun Composer(enabled: Boolean, modelLabel: String?,
                 }
             } else {
                 IconButton(
-                    onClick = { onSend(text.trim()); text = "" },
+                    onClick = { onSend(text.trim()) },
                     enabled = enabled, modifier = Modifier.size(48.dp),
                 ) {
                     Box(Modifier.size(36.dp).clip(CircleShape).background(Accent),
                         contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.KeyboardArrowUp, "Send", tint = Color.Black,
+                        Icon(Icons.Filled.KeyboardArrowUp, "Send", tint = Color.White,
                             modifier = Modifier.size(20.dp))
                     }
                 }
             }
         }
         Row(Modifier.padding(top = 6.dp, start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            AssistChip(
-                onClick = onModel,
-                label = {
-                    Text(modelLabel ?: "Pick model", fontSize = 12.sp, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
-                },
-                trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(16.dp)) },
-            )
+            Row(
+                Modifier.clip(RoundedCornerShape(18.dp)).background(Surface)
+                    .clickable { onModel() }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(modelLabel ?: "Pick model", color = Ink,
+                    style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 220.dp))
+                Icon(Icons.Filled.ArrowDropDown, null, tint = Muted,
+                    modifier = Modifier.size(18.dp))
+            }
         }
     }
 }
@@ -641,9 +820,10 @@ private fun ModelSheet(onDismiss: () -> Unit, onPick: (String, String) -> Unit) 
             }
         }.onSuccess { models = it }
     }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Surface) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Bg,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
         Column(Modifier.padding(horizontal = 16.dp).fillMaxHeight(0.85f)) {
-            Text("Model", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text("Model", color = Ink, style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(query, { query = it }, singleLine = true,
                 placeholder = { Text("Search models", color = Muted) },
@@ -690,12 +870,13 @@ private fun ProviderSheet(onDismiss: () -> Unit) {
         }.onSuccess { providers = it }
             .onFailure { msg = "Couldn't load providers: ${it.message}" }
     }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Surface) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Bg,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
         Column(
             Modifier.padding(horizontal = 16.dp).fillMaxHeight(0.85f)
                 .verticalScroll(rememberScrollState()),
         ) {
-            Text("Set up your models", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Set up your models", color = Ink, style = MaterialTheme.typography.titleLarge)
             Text("Choose a provider and paste its API key.", color = Muted,
                 modifier = Modifier.padding(vertical = 6.dp))
             OutlinedTextField(query, { query = it }, singleLine = true,
@@ -705,7 +886,7 @@ private fun ProviderSheet(onDismiss: () -> Unit) {
             providers.filter { query.isBlank() || it.first.contains(query, true) }
                 .take(60).forEach { p ->
                     Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
                             .background(if (selected == p) Surface2 else Color.Transparent)
                             .clickable { selected = p }.padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
