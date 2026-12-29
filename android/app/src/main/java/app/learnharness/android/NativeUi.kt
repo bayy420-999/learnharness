@@ -87,6 +87,14 @@ import org.json.JSONObject
 // LearnHarness dark palette (matches web UI screenshots)
 // Exact Muse night tokens (MUSE-APP-UI-REFERENCE.md deep extraction)
 // Muse tokens: dark night set + light default set (reference doc).
+// DESIGN TOKENS (system/light/dark): every surface/text/border/accent comes
+// from Palette — no hardcoded colors in screens except subject accents,
+// error tint, and logo disc. Light = warm paper (#F7F2E9 bg, #FFFEFA surface,
+// #DDD2BE line, #182233 ink, #5B6572 muted, teal #0C7A68, amber #D98E1F).
+// Dark = ink-navy (#10151C bg, #1A222D surface, #33404F line, #F2EFE7 ink,
+// #A9B3BD muted, teal #3EC6AE, amber #F0B24A). System follows device.
+// Radius: buttons/inputs 14, cards 16, groups 18, sheets 24, composer 26.
+// Spacing: 4dp grid (4/8/12/16/20/24). Type: Inter 31/22/17/16/15/13/11.
 // LearnHarness brand: warm paper, deep ink-navy, teal primary, amber spark.
 // Anatomy lessons from Muse (floating actions/composer/tabs), identity ours:
 // node-constellation motif, subject accents, warm surfaces, sharp-ish cards.
@@ -156,6 +164,11 @@ fun LhTheme(content: @Composable () -> Unit) {
         labelSmall = TextStyle(fontFamily = InterFamily, fontSize = 11.sp, fontWeight = FontWeight.Bold,
             letterSpacing = 0.08.em),
     )
+    val ctx = LocalContext.current
+    LaunchedEffect(Unit) {
+        ThemeState.mode = ctx.getSharedPreferences("lh-ui", 0)
+            .getString("appearance", "system") ?: "system"
+    }
     val systemDark = isSystemInDarkTheme()
     val dark = when (ThemeState.mode) { "dark" -> true; "light" -> false; else -> systemDark }
     val pal = if (dark) DarkPal else LightPal
@@ -3028,6 +3041,8 @@ private fun SettingsSheet(onDismiss: () -> Unit, onProviders: () -> Unit,
     var thinking by remember { mutableStateOf("default") }
     var dictation by remember { mutableStateOf("device") }
     var info by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var showAppearance by remember { mutableStateOf(false) }
+    val settingsCtx = LocalContext.current
     LaunchedEffect(Unit) {
         runCatching {
             withContext(Dispatchers.IO) { Api.get("/api/settings") }
@@ -3117,8 +3132,7 @@ private fun SettingsSheet(onDismiss: () -> Unit, onProviders: () -> Unit,
                 Triple(KeyIcon, "Providers / API keys", onProviders),
                 Triple(ModelIcon, "Model\n${modelLabel ?: "Not chosen yet"}", onModels),
                 Triple(AppearanceIcon, "Appearance\n${ThemeState.mode.replaceFirstChar { it.uppercase() }}", {
-                    ThemeState.mode = when (ThemeState.mode) {
-                        "system" -> "light"; "light" -> "dark"; else -> "system" }
+                    showAppearance = true
                 }),
             ))
             group("Lesson engine", Warm, listOf(
@@ -3189,6 +3203,57 @@ private fun SettingsSheet(onDismiss: () -> Unit, onProviders: () -> Unit,
                         "Antigravity) aren't available on Android."
                 }),
             ))
+            if (showAppearance) {
+                AlertDialog(onDismissRequest = { showAppearance = false },
+                    containerColor = Surface,
+                    title = { Text("Appearance", color = Ink) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                Triple("system", "System", "Follow your device"),
+                                Triple("light", "Light", "Warm paper"),
+                                Triple("dark", "Dark", "Ink navy"),
+                            ).forEach { (mode, label, sub) ->
+                                val pal = when (mode) {
+                                    "light" -> LightPal; "dark" -> DarkPal
+                                    else -> ThemeState.palette }
+                                Row(Modifier.fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(pal.bg)
+                                    .border(if (ThemeState.mode == mode) 2.dp else 1.dp,
+                                        if (ThemeState.mode == mode) Accent else pal.line,
+                                        RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        ThemeState.mode = mode
+                                        settingsCtx.getSharedPreferences("lh-ui", 0)
+                                            .edit().putString("appearance", mode).apply()
+                                        showAppearance = false
+                                    }.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(34.dp).clip(CircleShape)
+                                        .background(pal.surface)
+                                        .border(1.dp, pal.line, CircleShape),
+                                        contentAlignment = Alignment.Center) {
+                                        Box(Modifier.size(12.dp).clip(CircleShape)
+                                            .background(pal.accent))
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(label, color = pal.ink,
+                                            style = MaterialTheme.typography.titleMedium)
+                                        Text(sub, color = pal.muted,
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    if (ThemeState.mode == mode)
+                                        Text("✓", color = Accent,
+                                            fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = { TextButton(
+                        onClick = { showAppearance = false }) { Text("Close") } })
+            }
             info?.let { (title, body) ->
                 AlertDialog(onDismissRequest = { info = null },
                     title = { Text(title) }, text = { Text(body) },
