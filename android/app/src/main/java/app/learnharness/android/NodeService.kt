@@ -361,10 +361,6 @@ class NodeService : Service() {
         }
         AppLog.log("WARNING port $port still bound 3s after exit kill")
     }
-        if (chosen == wanted) AppLog.log("stable port $chosen")
-        return chosen
-    }
-
     // Cheap API route, not "/": first homepage render compiles the route
     // (35.8s on owner's Helio G85 in M0) and must not gate READY. The
     // WebView splash stays until the page itself finishes loading.
