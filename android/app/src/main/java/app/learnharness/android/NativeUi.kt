@@ -1906,8 +1906,19 @@ private fun ModelSheet(onDismiss: () -> Unit, onPick: (String, String) -> Unit) 
     var query by remember { mutableStateOf("") }
     var slot by remember { mutableStateOf("session") }
     var note by remember { mutableStateOf<String?>(null) }
+    var slots by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
+        runCatching {
+            withContext(Dispatchers.IO) {
+                val m = Api.get("/api/settings").optJSONObject("settings")
+                    ?.optJSONObject("models")
+                listOf("strong", "cheap", "vision").mapNotNull { k ->
+                    m?.optJSONObject(k)?.optString("id")?.takeIf { it.isNotBlank() }
+                        ?.let { k to it }
+                }.toMap()
+            }
+        }.onSuccess { slots = it }
         runCatching {
             withContext(Dispatchers.IO) {
                 val arr = Api.get("/api/models").optJSONArray("models")
@@ -1927,6 +1938,49 @@ private fun ModelSheet(onDismiss: () -> Unit, onPick: (String, String) -> Unit) 
             Text("Pick for this session, or set a Strong / Cheap / Vision slot.",
                 color = Muted, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(vertical = 6.dp))
+            // Filled slot cards; sample seed when nothing configured so the
+            // design can be judged filled (labeled, never saved).
+            val sampleSlots = models.isEmpty() && slots.isEmpty()
+            val shownSlots = if (sampleSlots) mapOf(
+                "session" to "gemini-2.5-flash", "strong" to "claude-sonnet-4.5",
+                "cheap" to "gpt-5-mini", "vision" to "gemini-2.5-pro")
+                else slots + ("session" to (models.firstOrNull()?.second ?: "—"))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(vertical = 8.dp)) {
+                listOf("session" to "Session", "strong" to "Strong",
+                    "cheap" to "Cheap", "vision" to "Vision")
+                    .forEachIndexed { i, (k, label) ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                        .background(Surface).border(1.dp,
+                            if (slot == k) Accent else Line, RoundedCornerShape(16.dp))
+                        .clickable { slot = k }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(38.dp).clip(RoundedCornerShape(11.dp))
+                            .background(SubjectColors[i].copy(alpha = 0.13f)),
+                            contentAlignment = Alignment.Center) {
+                            Icon(ModelIcon, label, tint = SubjectColors[i],
+                                modifier = Modifier.size(21.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(label, color = Ink,
+                                style = MaterialTheme.typography.titleMedium)
+                            Text(shownSlots[k] ?: "Not set", color = Muted,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (sampleSlots) Box(Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(Warm.copy(alpha = 0.16f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)) {
+                            Text("sample", color = Warm, fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            if (sampleSlots) Text(
+                "Sample slots — add a provider key to use real models.",
+                color = Muted, style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                 .background(Surface).padding(4.dp)) {
                 listOf("session" to "Session", "strong" to "Strong",
@@ -1947,9 +2001,8 @@ private fun ModelSheet(onDismiss: () -> Unit, onPick: (String, String) -> Unit) 
             OutlinedTextField(query, { query = it }, singleLine = true,
                 placeholder = { Text("Search models", color = Muted) },
                 modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
-            if (models.isEmpty()) Text(
-                "No models yet — add a provider API key first (drawer → Providers).",
-                color = Muted, modifier = Modifier.padding(vertical = 16.dp))
+            if (models.isEmpty()) EmptyState("No real models yet",
+                "The slots above are samples. Add a provider API key and your models appear here.")
             LazyColumn {
                 items(models.filter {
                     query.isBlank() || it.second.contains(query, true) ||
