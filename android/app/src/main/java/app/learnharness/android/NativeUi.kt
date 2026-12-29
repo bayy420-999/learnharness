@@ -13,7 +13,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -40,12 +39,13 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 // LearnHarness dark palette (matches web UI screenshots)
+// Exact Muse night tokens (MUSE-APP-UI-REFERENCE.md deep extraction)
 private val Bg = Color(0xFF121214)
-private val Surface = Color(0xFF1C1C1F)
-private val Surface2 = Color(0xFF26262B)
-private val Ink = Color(0xFFF2F0EB)
+private val Surface = Color(0xFF232327)
+private val Surface2 = Color(0xFF343638) // card night
+private val Ink = Color(0xFFF5F5F5)
 private val Muted = Color(0xFF9C9A94)
-private val Accent = Color(0xFFF5C518)
+private val Accent = Color(0xFF5AA8FF) // dark accent (light #0064D4)
 private val Bubble = Color(0xFF2E3A4A) // user: tinted (Muse pale-blue role, dark)
 private val AssistantBubble = Color(0xFF232327) // assistant: gray (Muse #E9EAEB role, dark)
 
@@ -288,6 +288,7 @@ fun NativeApp(onShareLogs: () -> Unit, onExit: () -> Unit, webFallback: @Composa
     if (showProviders) ProviderSheet(onDismiss = { showProviders = false })
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DrawerContent(
     sessions: List<Session>, currentId: String?,
@@ -533,6 +534,7 @@ private fun inlineMd(s: String): AnnotatedString = buildAnnotatedString {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Composer(enabled: Boolean, modelLabel: String?,
                      onModel: () -> Unit, onSend: (String) -> Unit) {
