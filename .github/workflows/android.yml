@@ -109,4 +109,5 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" "${{ steps.apk.outputs.name }}" \
             --title "LearnHarness Android $GITHUB_REF_NAME (debug-signed)" \
-            --notes "Debug-signed APK (not for Play Store). Embedded Node + standalone server bundle; arm64-v8a, Android 10+. Built by CI from $GITHUB_SHA."
+            --notes "Debug-signed APK (not for Play Store). Embedded Bun runtime + standalone server bundle; arm64-v8a, Android 10+. Built by CI from $GITHUB_SHA." \
+          || gh release upload "$GITHUB_REF_NAME" "${{ steps.apk.outputs.name }}" --clobber
