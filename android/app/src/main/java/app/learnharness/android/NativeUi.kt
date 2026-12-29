@@ -403,12 +403,26 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
     var showModels by remember { mutableStateOf(false) }
     var showProviders by remember { mutableStateOf(false) }
     var modelLabel by remember { mutableStateOf<String?>(null) }
+    // null = unknown yet; false = no model configured -> mock lesson
+    // intercept (owner: mock stays until he says remove it).
+    var modelConfigured by remember { mutableStateOf<Boolean?>(null) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
 
     suspend fun refreshSessions() {
         runCatching { withContext(Dispatchers.IO) { parseSessions(Api.get("/api/chats")) } }
             .onSuccess { sessions = it }
             .onFailure { AppLog.log("sessions fail ${it.message}") }
+    }
+
+    suspend fun refreshModelConfigured(): Boolean {
+        val ok = runCatching {
+            withContext(Dispatchers.IO) {
+                (Api.get("/api/models").optJSONArray("models")?.length() ?: 0) > 0
+            }
+        }.getOrElse { false }
+        modelConfigured = ok
+        AppLog.log("modelConfigured=$ok")
+        return ok
     }
 
     suspend fun openSession(s: Session) {
@@ -432,6 +446,7 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
             if (preview) { /* UI-first: mock states render without engine */ }
             else if (isReady && !ready) {
                 ready = true
+                refreshModelConfigured()
                 refreshSessions()
                 if (current == null) sessions.firstOrNull()?.let { openSession(it) }
             } else if (!isReady && ready && !preview) {
@@ -442,33 +457,49 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
         }
     }
 
+    // Mock lesson turn: streamed thinking -> figure -> prediction card.
+    // Runs when preview mode OR no model is configured; never hits the
+    // real /api/chat (which 503s models_not_configured with no model).
+    suspend fun mockTurn() {
+        streaming = Msg("assistant", "", thinking = "Planning the next step…")
+        delay(700)
+        streaming = Msg("assistant",
+            "Mock lesson — predict first, commit to an answer before I explain.",
+            thinking = "Prediction before explanation (OG teaching method).",
+            tools = listOf(ToolCard("figure", "{\"kind\":\"dot-grid\"}")))
+        delay(700)
+        streaming = Msg("assistant",
+            "Mock lesson — predict first, commit to an answer before I explain.",
+            thinking = "Prediction before explanation (OG teaching method).",
+            tools = listOf(ToolCard("figure", "{\"kind\":\"dot-grid\"}")),
+            question = QuestionCard(
+                "What must (-4)·(-5) equal?",
+                listOf("-20", "+20", "0", "It is undefined"), 1,
+                "Distributivity forces +20: (-4)·(5+(-5))=0, so (-4)·5 + (-4)·(-5) = 0."))
+        delay(400)
+        streaming?.let { messages = messages + it }
+        streaming = null; sending = false
+    }
+
     fun send(text: String) {
-        val chat = current ?: return
         if (sending || text.isBlank()) return
         sending = true; error = null
         messages = messages + Msg("user", text)
-        if (preview) {
-            // Mock lesson (owner: keep mock until told otherwise): streamed
-            // thinking + prediction card, labeled preview in drawer/status.
-            scope.launch {
-                streaming = Msg("assistant", "", thinking = "Planning the next step…")
-                delay(700)
-                streaming = Msg("assistant",
-                    "Good question. Predict first — commit to an answer before I explain.",
-                    thinking = "Prediction before explanation (OG teaching method).",
-                    tools = listOf(ToolCard("figure", "{\"kind\":\"dot-grid\"}")),
-                    question = QuestionCard(
-                        "What must (-4)·(-5) equal?",
-                        listOf("-20", "+20", "0", "It is undefined"), 1,
-                        "Distributivity forces +20: (-4)·(5+(-5))=0, so (-4)·5 + (-4)·(-5) = 0."))
-                delay(500)
-                streaming?.let { messages = messages + it }
-                streaming = null; sending = false
-            }
-            return
-        }
         scope.launch {
+            val configured = when {
+                preview -> false
+                modelConfigured != null -> modelConfigured!!
+                else -> refreshModelConfigured()
+            }
+            if (!configured) { mockTurn(); return@launch }
+            val chat = current
+            if (chat == null) {
+                messages = messages + Msg("error",
+                    "No session open — start a new lesson from the drawer first.")
+                sending = false; return@launch
+            }
             var attempts = 0
+            var streamError: String? = null
             while (true) {
                 val code = withContext(Dispatchers.IO) {
                     Api.streamChat(chat.id, text) { ev ->
@@ -479,13 +510,29 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                                     parseMessage(m)?.let { streaming = it }
                                 }
                             }
-                            "error" -> error = ev.optString("errorText", "Turn failed")
+                            "error" -> streamError =
+                                ev.optString("errorText", "Turn failed")
                         }
                     }
                 }
                 if (code == 409 && attempts++ < 30) { delay(2000); continue }
-                if (code != 200) error = "Send failed (HTTP $code)" +
-                    if (code == 503) " — set up a provider/model first (drawer → Providers)." else ""
+                if (code == 503) {
+                    // No model configured server-side: fall back to the
+                    // mock lesson instead of a dead error (owner order).
+                    modelConfigured = false
+                    streaming = null
+                    mockTurn(); return@launch
+                }
+                if (code != 200 || streamError != null) {
+                    // Never silent: visible error bubble, local messages
+                    // kept (no reconcile overwrite on failure).
+                    streaming?.let { messages = messages + it }
+                    streaming = null
+                    messages = messages + Msg("error",
+                        streamError ?: "Send failed (HTTP $code). " +
+                            "Check Providers in the drawer, then try again.")
+                    sending = false; return@launch
+                }
                 break
             }
             streaming?.let { messages = messages + it }
@@ -690,7 +737,7 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                                 fontSize = 13.sp)
                         }
                         Composer(
-                            enabled = current != null && !sending,
+                            enabled = !sending && (current != null || preview || modelConfigured == false),
                             text = composerText,
                             onTextChange = { composerText = it },
                             modelLabel = modelLabel,
@@ -707,7 +754,7 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
         ModelSheet(
             onDismiss = { showModels = false },
             onPick = { provider, id ->
-                showModels = false; modelLabel = id
+                showModels = false; modelLabel = id; modelConfigured = true
                 val chat = current
                 if (chat != null) scope.launch {
                     withContext(Dispatchers.IO) {
@@ -719,7 +766,9 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
             },
         )
     }
-    if (showProviders) ProviderSheet(onDismiss = { showProviders = false })
+    if (showProviders) ProviderSheet(onDismiss = {
+        showProviders = false; scope.launch { refreshModelConfigured() }
+    })
     if (showSettings) SettingsSheet(
         onDismiss = { showSettings = false },
         onProviders = { showSettings = false; showProviders = true },
@@ -953,6 +1002,23 @@ private fun ChatStream(messages: List<Msg>, streaming: Msg?, sending: Boolean,
 
 @Composable
 private fun MessageRow(m: Msg, onAnswer: (QuestionCard, Int) -> Unit = { _, _ -> }) {
+    if (m.role == "error") {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+            Column(
+                Modifier.fillMaxWidth(0.88f).clip(RoundedCornerShape(21.dp))
+                    .background(Color(0xFFFF8A80).copy(alpha = 0.18f))
+                    .border(0.5.dp, Color(0xFFFF8A80).copy(alpha = 0.5f),
+                        RoundedCornerShape(21.dp))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                Text("Couldn't send", color = Color(0xFFD32F2F), fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold)
+                Text(m.text, color = Ink, style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+        return
+    }
     if (m.role == "user") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Box(
@@ -1508,9 +1574,15 @@ private fun TabScreen(tab: Tab, sessions: List<Session>, onTopic: (String) -> Un
 private fun SpaceScreen(name: String, onStart: (String) -> Unit) {
     // Plugin spaces native (NO WEBVIEW). Plugin data via /api/plugins list
     // where it exists; seeded content labeled sample until lessons fill it.
-    var pluginNote by remember { mutableStateOf("Sample content — lessons replace this.") }
+    var pluginNote by remember(name) { mutableStateOf(when (name) {
+        "Flashcards" -> "Sample deck — lessons replace these cards."
+        "Drawing pad" -> "Sketch freely — strokes live only on this screen."
+        "Coding questions" -> "Sample problems — mock checker until plugin data lands."
+        "Session notes" -> "Notes saved on this device."
+        else -> "Interactive learning space."
+    }) }
     LaunchedEffect(name) {
-        runCatching {
+        if (name == "Flashcards") runCatching {
             withContext(Dispatchers.IO) { Api.get("/api/plugins") }
         }.onSuccess { pluginNote = "Plugin connected · sample deck until lessons generate cards." }
     }
@@ -1827,7 +1899,7 @@ private fun GraphScreen() {
             }
             // Labels offset below node radius; iterative collision relax so
             // neighbouring labels never overlap (screen space, label w~est).
-            val labelPos = remember(nodes, eff, offset, mid, viewW, viewH) {
+            val labelPos = remember(nodes, eff, offset, mid, viewW, viewH, density) {
                 val xs = FloatArray(nodes.size); val ys = FloatArray(nodes.size)
                 nodes.forEachIndexed { i, n ->
                     val p = pos.first[n.id] ?: Offset.Zero
@@ -1836,11 +1908,13 @@ private fun GraphScreen() {
                     xs[i] = offset.x + (p.x - mid.x) * eff
                     ys[i] = offset.y + (p.y - mid.y) * eff + r + 14f * eff
                 }
-                val fs = (13f * eff).coerceIn(11f, 18f)
-                repeat(60) {
+                // Label text is sp: convert to px or widths are ~2.6x
+                // underestimated and long labels overlap (v11 bug).
+                val fs = (12f * eff).coerceIn(11f, 15f) * density.density
+                repeat(160) {
                     for (i in nodes.indices) for (j in i + 1 until nodes.size) {
-                        val wi = nodes[i].label.length * fs * 0.62f
-                        val wj = nodes[j].label.length * fs * 0.62f
+                        val wi = nodes[i].label.length * fs * 0.58f
+                        val wj = nodes[j].label.length * fs * 0.58f
                         val dx = xs[j] - xs[i]; val dy = ys[j] - ys[i]
                         val needX = (wi + wj) / 2f + 8f; val needY = fs * 1.5f
                         if (kotlin.math.abs(dx) < needX && kotlin.math.abs(dy) < needY) {
@@ -1853,11 +1927,18 @@ private fun GraphScreen() {
                         }
                     }
                 }
+                // Keep labels inside the card and off node circles.
+                nodes.forEachIndexed { i, n ->
+                    val w = n.label.length * fs * 0.58f
+                    xs[i] = xs[i].coerceIn(-viewW / 2f + w / 2f + 6f,
+                        viewW / 2f - w / 2f - 6f)
+                    ys[i] = ys[i].coerceIn(-viewH / 2f + fs, viewH / 2f - fs / 2f)
+                }
                 nodes.mapIndexed { i, n -> n.id to Offset(xs[i], ys[i]) }.toMap()
             }
             nodes.forEach { n ->
                 val lp = labelPos[n.id] ?: Offset.Zero
-                Text(n.label, color = Muted, fontSize = (13f * eff).coerceIn(11f, 18f).sp,
+                Text(n.label, color = Muted, fontSize = (12f * eff).coerceIn(11f, 15f).sp,
                     maxLines = 1,
                     modifier = Modifier.align(Alignment.Center)
                         .graphicsLayer {
@@ -1977,7 +2058,7 @@ private fun SettingsSheet(onDismiss: () -> Unit, onProviders: () -> Unit,
                 Triple(ShareOutlineIcon, "Share logs", onShareLogs),
                 Triple(ExitIcon, "Exit LearnHarness", onExit),
             ))
-            Text("LearnHarness 0.9.3-android.11 · on-device Bun server · mock lesson preview",
+            Text("LearnHarness 0.9.3-android.12 · on-device Bun server · mock lesson preview",
                 color = Muted, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(start = 4.dp, bottom = 24.dp))
         }
