@@ -2961,32 +2961,57 @@ private fun SettingsSheet(onDismiss: () -> Unit, onProviders: () -> Unit,
             Text("Settings", color = Ink, style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(16.dp))
             @Composable
-            fun group(rows: List<Triple<androidx.compose.ui.graphics.vector.ImageVector, String, () -> Unit>>) {
-                // label may carry "Title\nValue" for human value copy
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .background(Surface).padding(vertical = 6.dp)) {
+            fun group(title: String, accent: Color,
+                      rows: List<Triple<androidx.compose.ui.graphics.vector.ImageVector, String, () -> Unit>>) {
+                // Section identity: node dot + label, rows as separated cards
+                // with tinted icon containers and value pills (brand boundary
+                // language shared with drawer/attach/spaces).
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 2.dp, bottom = 8.dp)) {
+                    Box(Modifier.size(9.dp).clip(CircleShape).background(accent))
+                    Spacer(Modifier.width(8.dp))
+                    Text(title.uppercase(), color = accent, fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold, letterSpacing = 0.1.em)
+                    Spacer(Modifier.width(10.dp))
+                    Box(Modifier.weight(1f).height(1.dp).background(Line))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     rows.forEachIndexed { i, (icon, label, act) ->
-                        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable { act() }.padding(vertical = 8.dp)
-                            .padding(horizontal = 16.dp),
+                        val c = SubjectColors[(i + title.length) % SubjectColors.size]
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                            .background(Surface).border(1.dp, Line, RoundedCornerShape(16.dp))
+                            .clickable { act() }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Icon(icon, null, tint = Accent, modifier = Modifier.size(23.dp))
-                            Spacer(Modifier.width(14.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(label.substringBefore("\n"), color = Ink,
-                                    style = MaterialTheme.typography.bodyLarge)
-                                label.substringAfter("\n", "").takeIf { it.isNotBlank() }
-                                    ?.let { Text(it, color = Muted,
-                                        style = MaterialTheme.typography.bodySmall) }
+                            Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp))
+                                .background(c.copy(alpha = 0.13f)),
+                                contentAlignment = Alignment.Center) {
+                                Icon(icon, null, tint = c, modifier = Modifier.size(22.dp))
                             }
-                            Icon(ChevronIcon, null, tint = Muted, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Text(label.substringBefore("\n"), color = Ink,
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f))
+                            label.substringAfter("\n", "").takeIf { it.isNotBlank() }
+                                ?.let { v ->
+                                    Box(Modifier.clip(RoundedCornerShape(999.dp))
+                                        .background(Surface2)
+                                        .border(1.dp, Line, RoundedCornerShape(999.dp))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)) {
+                                        Text(v, color = Muted, fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium, maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 130.dp))
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                            Icon(ChevronIcon, null, tint = Muted, modifier = Modifier.size(18.dp))
                         }
-                        if (i < rows.size - 1) HorizontalDivider(
-                            color = Surface2, modifier = Modifier.padding(start = 54.dp))
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(20.dp))
             }
-            group(listOf(
+            group("Models & look", Accent, listOf(
                 Triple(KeyIcon, "Providers / API keys", onProviders),
                 Triple(ModelIcon, "Model\n${modelLabel ?: "Not chosen yet"}", onModels),
                 Triple(AppearanceIcon, "Appearance\n${ThemeState.mode.replaceFirstChar { it.uppercase() }}", {
@@ -2994,7 +3019,7 @@ private fun SettingsSheet(onDismiss: () -> Unit, onProviders: () -> Unit,
                         "system" -> "light"; "light" -> "dark"; else -> "system" }
                 }),
             ))
-            group(listOf(
+            group("Lesson engine", Warm, listOf(
                 Triple(IdeasTabIcon, "Thinking level\n${when (thinking) { "default" -> "Balanced (default)"; "xhigh" -> "Extra high"; else -> thinking.replaceFirstChar { it.uppercase() } }}", {
                     cycleSection("chat", "thinkingLevel",
                         listOf("default", "low", "medium", "high", "xhigh"),
@@ -3025,16 +3050,16 @@ private fun SettingsSheet(onDismiss: () -> Unit, onProviders: () -> Unit,
                 }),
                 Triple(PlusOutlineIcon, "Plugin catalog", onCatalog),
             ))
-            group(listOf(
+            group("Your data", SubjectColors[3], listOf(
                 Triple(GraphIcon, "Knowledge graph", onGraph),
                 Triple(ShareOutlineIcon, "Export data\nSave a backup zip", onExportData),
                 Triple(FilesIcon, "Import data\nRestore from a backup zip", onImportData),
             ))
-            group(listOf(
+            group("App", SubjectColors[4], listOf(
                 Triple(ShareOutlineIcon, "Share logs", onShareLogs),
                 Triple(ExitIcon, "Exit LearnHarness", onExit),
             ))
-            group(listOf(
+            group("About", SubjectColors[1], listOf(
                 Triple(ShareOutlineIcon, "Check for updates", {
                     scope.launch {
                         val text = withContext(Dispatchers.IO) {
