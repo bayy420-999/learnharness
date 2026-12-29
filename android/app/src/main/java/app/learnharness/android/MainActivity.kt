@@ -4,6 +4,11 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import androidx.activity.compose.setContent
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -14,6 +19,59 @@ import androidx.core.view.WindowCompat
  * NO WEBVIEW (owner hard rule): every screen native Compose.
  */
 class MainActivity : ComponentActivity() {
+
+    // SAF data export/import (M1): zip of filesDir/data + auth.json.
+    private val exportLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri == null) return@registerForActivityResult
+        Thread {
+            runCatching {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    ZipOutputStream(out).use { zip ->
+                        listOf(File(filesDir, "data"), File(filesDir, "auth.json"))
+                            .forEach { root -> zipAdd(zip, root, filesDir) }
+                    }
+                }
+                AppLog.log("data export done")
+            }.onFailure { AppLog.log("data export fail: ${it.message}") }
+        }.start()
+    }
+    private val importLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        Thread {
+            runCatching {
+                contentResolver.openInputStream(uri)?.use { input ->
+                    ZipInputStream(input).use { zip ->
+                        var e = zip.nextEntry
+                        while (e != null) {
+                            val target = File(filesDir, e.name).canonicalFile
+                            // Zip-slip guard: only data/ + auth.json inside filesDir.
+                            if (target.path.startsWith(filesDir.canonicalPath) &&
+                                (e.name.startsWith("data/") || e.name == "auth.json")) {
+                                if (e.isDirectory) target.mkdirs() else {
+                                    target.parentFile?.mkdirs()
+                                    target.outputStream().use { zip.copyTo(it) }
+                                }
+                            }
+                            e = zip.nextEntry
+                        }
+                    }
+                }
+                AppLog.log("data import done; restart server to apply")
+                ContextCompat.startForegroundService(
+                    this, Intent(this, NodeService::class.java))
+            }.onFailure { AppLog.log("data import fail: ${it.message}") }
+        }.start()
+    }
+
+    private fun zipAdd(zip: ZipOutputStream, file: File, base: File) {
+        if (!file.exists()) return
+        if (file.isDirectory) { file.listFiles()?.forEach { zipAdd(zip, it, base) }; return }
+        zip.putNextEntry(ZipEntry(file.relativeTo(base).path))
+        file.inputStream().use { it.copyTo(zip) }
+        zip.closeEntry()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,6 +93,8 @@ class MainActivity : ComponentActivity() {
                     },
                     onShareLogs = { shareLogs() },
                     onExit = { exitApp("native overflow Exit") },
+                    onExportData = { exportLauncher.launch("learnharness-data.zip") },
+                    onImportData = { importLauncher.launch(arrayOf("application/zip")) },
                 )
             }
         }

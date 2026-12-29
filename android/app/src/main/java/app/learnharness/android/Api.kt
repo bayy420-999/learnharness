@@ -34,8 +34,16 @@ object Api {
         return JSONObject(c.inputStream.bufferedReader().readText())
     }
 
-    fun send(path: String, method: String, body: JSONObject): Pair<Int, JSONObject> {
+    fun getEtag(path: String): Pair<JSONObject, String?> {
+        val c = conn(path, "GET")
+        if (c.responseCode !in 200..299) throw java.io.IOException("HTTP ${c.responseCode} $path")
+        return JSONObject(c.inputStream.bufferedReader().readText()) to c.getHeaderField("etag")
+    }
+
+    fun send(path: String, method: String, body: JSONObject,
+             headers: Map<String, String> = emptyMap()): Pair<Int, JSONObject> {
         val c = conn(path, method)
+        headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
         c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json")
         c.outputStream.use { it.write(body.toString().toByteArray()) }
@@ -84,11 +92,15 @@ data class Session(
 
 data class ToolCard(val name: String, val args: String)
 
+data class QuestionCard(val prompt: String, val options: List<String>,
+    val correct: Int, val explanation: String)
+
 data class Msg(
     val role: String, // user | assistant | tool | system
     val text: String,
     val thinking: String = "",
     val tools: List<ToolCard> = emptyList(),
+    val question: QuestionCard? = null,
 )
 
 fun parseSessions(root: JSONObject): List<Session> {

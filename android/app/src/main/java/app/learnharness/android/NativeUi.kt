@@ -278,13 +278,17 @@ private val GraphIcon = outlineIcon("Graph") {
 }
 private val KeyIcon = outlineIcon("Key") {
     // horizontal key: round bow, straight shaft, two teeth down
-    moveTo(11f, 12f); curveTo(11f, 14.20f, 9.20f, 16f, 7f, 16f)
-    curveTo(4.80f, 16f, 3f, 14.20f, 3f, 12f)
-    curveTo(3f, 9.80f, 4.80f, 8f, 7f, 8f)
-    curveTo(9.20f, 8f, 11f, 9.80f, 11f, 12f); close()
-    moveTo(11f, 12f); horizontalLineTo(21f)
-    moveTo(16.5f, 12f); verticalLineTo(16f)
-    moveTo(20.5f, 12f); verticalLineTo(17f)
+    moveTo(12f, 12f); curveTo(12f, 14.76f, 9.76f, 17f, 7f, 17f)
+    curveTo(4.24f, 17f, 2f, 14.76f, 2f, 12f)
+    curveTo(2f, 9.24f, 4.24f, 7f, 7f, 7f)
+    curveTo(9.76f, 7f, 12f, 9.24f, 12f, 12f); close()
+    moveTo(7f, 12f); curveTo(7f, 12.55f, 6.55f, 13f, 6f, 13f)
+    curveTo(5.45f, 13f, 5f, 12.55f, 5f, 12f)
+    curveTo(5f, 11.45f, 5.45f, 11f, 6f, 11f)
+    curveTo(6.55f, 11f, 7f, 11.45f, 7f, 12f); close()
+    moveTo(11.5f, 12f); horizontalLineTo(22f)
+    moveTo(16f, 12f); verticalLineTo(17f)
+    moveTo(21f, 12f); verticalLineTo(18.5f)
 }
 private val SettingsIcon = outlineIcon("Settings") {
     // 8-tooth gear outline + hub (not sun rays)
@@ -379,7 +383,8 @@ private val SearchOutlineIcon = outlineIcon("SearchOutline") {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> Unit) {
+fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> Unit,
+              onExportData: () -> Unit = {}, onImportData: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var ready by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Starting…") }
@@ -441,6 +446,26 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
         if (sending || text.isBlank()) return
         sending = true; error = null
         messages = messages + Msg("user", text)
+        if (preview) {
+            // Mock lesson (owner: keep mock until told otherwise): streamed
+            // thinking + prediction card, labeled preview in drawer/status.
+            scope.launch {
+                streaming = Msg("assistant", "", thinking = "Planning the next step…")
+                delay(700)
+                streaming = Msg("assistant",
+                    "Good question. Predict first — commit to an answer before I explain.",
+                    thinking = "Prediction before explanation (OG teaching method).",
+                    tools = listOf(ToolCard("figure", "{\"kind\":\"dot-grid\"}")),
+                    question = QuestionCard(
+                        "What must (-4)·(-5) equal?",
+                        listOf("-20", "+20", "0", "It is undefined"), 1,
+                        "Distributivity forces +20: (-4)·(5+(-5))=0, so (-4)·5 + (-4)·(-5) = 0."))
+                delay(500)
+                streaming?.let { messages = messages + it }
+                streaming = null; sending = false
+            }
+            return
+        }
         scope.launch {
             var attempts = 0
             while (true) {
@@ -651,6 +676,12 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                             messages = messages, streaming = streaming,
                             sending = sending, modifier = Modifier.weight(1f),
                             onSuggestion = { composerText = it },
+                            onAnswer = { q, picked ->
+                                messages = messages + Msg("user", q.options[picked]) +
+                                    Msg("assistant",
+                                        if (picked == q.correct) "Exactly. ${q.explanation}"
+                                        else "Not quite. ${q.explanation}")
+                            },
                         )
                         error?.let {
                             Text(it, color = Color(0xFFFF8A80),
@@ -693,7 +724,9 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
         onProviders = { showSettings = false; showProviders = true },
         onModels = { showSettings = false; showModels = true },
         modelLabel = modelLabel,
-        onShareLogs = onShareLogs, onExit = onExit)
+        onShareLogs = onShareLogs, onExit = onExit,
+        onGraph = { showSettings = false; screen = Screen.GRAPH },
+        onExportData = onExportData, onImportData = onImportData)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -809,6 +842,7 @@ private fun DrawerContent(
                 Triple(DrawingIcon, "Drawing pad", "Drawing pad"),
                 Triple(CodingIcon, "Coding questions", "Coding questions"),
                 Triple(GraphIcon, "Knowledge graph", "graph"),
+                Triple(FeedTabIcon, "Session notes", "Session notes"),
             ).forEach { (icon, label, path) ->
                 Row(Modifier.fillMaxWidth().height(52.dp).clickable { onSpace(path) }
                     .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -857,7 +891,8 @@ private fun DrawerContent(
 
 @Composable
 private fun ChatStream(messages: List<Msg>, streaming: Msg?, sending: Boolean,
-                       modifier: Modifier, onSuggestion: (String) -> Unit = {}) {
+                       modifier: Modifier, onSuggestion: (String) -> Unit = {},
+                       onAnswer: (QuestionCard, Int) -> Unit = { _, _ -> }) {
     val state = rememberLazyListState()
     val all = if (streaming != null) messages + streaming else messages
     LaunchedEffect(all.size, streaming?.text?.length) {
@@ -865,9 +900,10 @@ private fun ChatStream(messages: List<Msg>, streaming: Msg?, sending: Boolean,
     }
     if (all.isEmpty()) {
         Column(
-            modifier.fillMaxWidth().padding(horizontal = 24.dp),
+            modifier.fillMaxWidth().padding(horizontal = 24.dp)
+                .padding(top = 72.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+            verticalArrangement = Arrangement.Top,
         ) {
             Text("What do you want\nto learn?", color = Ink,
                 style = MaterialTheme.typography.headlineMedium,
@@ -902,7 +938,7 @@ private fun ChatStream(messages: List<Msg>, streaming: Msg?, sending: Boolean,
         itemsIndexed(all) { i, m ->
             val groupStart = i == 0 || all[i - 1].role != m.role
             Box(Modifier.padding(top = if (groupStart && i > 0) 10.dp else 0.dp)) {
-                MessageRow(m)
+                MessageRow(m, onAnswer)
             }
         }
         if (sending && streaming == null) item {
@@ -915,7 +951,7 @@ private fun ChatStream(messages: List<Msg>, streaming: Msg?, sending: Boolean,
 }
 
 @Composable
-private fun MessageRow(m: Msg) {
+private fun MessageRow(m: Msg, onAnswer: (QuestionCard, Int) -> Unit = { _, _ -> }) {
     if (m.role == "user") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Box(
@@ -963,6 +999,42 @@ private fun MessageRow(m: Msg) {
                         fontFamily = FontFamily.Monospace, lineHeight = 16.sp,
                         modifier = Modifier.padding(top = 6.dp),
                     )
+                }
+            }
+        }
+        m.question?.let { q ->
+            var picked by remember(q.prompt) { mutableStateOf<Int?>(null) }
+            Spacer(Modifier.height(10.dp))
+            Card(colors = CardDefaults.cardColors(containerColor = Surface),
+                shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp)) {
+                    Text("PREDICT", color = Accent, fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold)
+                    Text(q.prompt, color = Ink,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(vertical = 8.dp))
+                    q.options.forEachIndexed { i, opt ->
+                        val state = when {
+                            picked == null -> Surface2
+                            i == q.correct -> Accent.copy(alpha = 0.25f)
+                            i == picked -> Color(0xFFFF8A80).copy(alpha = 0.3f)
+                            else -> Surface2
+                        }
+                        Box(Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                            .clip(RoundedCornerShape(14.dp)).background(state)
+                            .clickable(enabled = picked == null) {
+                                picked = i; onAnswer(q, i)
+                            }.padding(horizontal = 14.dp, vertical = 11.dp)) {
+                            Text(opt, color = Ink,
+                                style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    picked?.let {
+                        Text(if (it == q.correct) "Correct — ${q.explanation}"
+                             else "Not quite — ${q.explanation}",
+                            color = Muted, style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 8.dp))
+                    }
                 }
             }
         }
@@ -1175,6 +1247,10 @@ private fun ProviderSheet(onDismiss: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<Pair<String, String>?>(null) }
     var key by remember { mutableStateOf("") }
+    var baseUrl by remember { mutableStateOf("") }
+    var customKey by remember { mutableStateOf("") }
+    var manualModels by remember { mutableStateOf("") }
+    var discovered by remember { mutableStateOf<List<String>>(emptyList()) }
     var msg by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         runCatching {
@@ -1205,6 +1281,70 @@ private fun ProviderSheet(onDismiss: () -> Unit) {
             OutlinedTextField(query, { query = it }, singleLine = true,
                 placeholder = { Text("Search providers…", color = Muted) },
                 modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp))
+            Spacer(Modifier.height(16.dp))
+            // Custom OpenAI-compatible endpoint (OG /api/custom-provider:
+            // GET etag -> POST {baseUrl,authMode,key,manualModels} If-Match;
+            // server discovers GET <base>/models).
+            Text("Custom endpoint", color = Ink,
+                style = MaterialTheme.typography.titleMedium)
+            Text("Complete base URL (no /v1 appended). Key optional.",
+                color = Muted, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(vertical = 4.dp))
+            OutlinedTextField(baseUrl, { baseUrl = it }, singleLine = true,
+                label = { Text("Base URL") },
+                placeholder = { Text("https://…/v1", color = Muted) },
+                modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(customKey, { customKey = it }, singleLine = true,
+                label = { Text("API key (optional)") },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(manualModels, { manualModels = it }, singleLine = true,
+                label = { Text("Manual model IDs (comma-separated, optional)") },
+                modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(10.dp))
+            Button(onClick = {
+                scope.launch {
+                    msg = "Discovering models…"
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val (_, etag) = Api.getEtag("/api/custom-provider")
+                            val body = JSONObject()
+                                .put("baseUrl", baseUrl.trim())
+                                .put("authMode", if (customKey.isBlank()) "keyless" else "apiKey")
+                            if (customKey.isNotBlank()) body.put("key", customKey.trim())
+                            val manual = manualModels.split(",")
+                                .map { it.trim() }.filter { it.isNotEmpty() }
+                            if (manual.isNotEmpty())
+                                body.put("manualModels", org.json.JSONArray(manual))
+                            Api.send("/api/custom-provider", "POST", body,
+                                if (etag != null) mapOf("If-Match" to etag) else emptyMap())
+                        }
+                    }
+                    result.onSuccess { (code, body) ->
+                        if (code == 200) {
+                            val arr = body.optJSONArray("models")
+                            discovered = (0 until (arr?.length() ?: 0)).map { i ->
+                                val o = arr!!.optJSONObject(i)
+                                o?.optString("id") ?: arr.optString(i)
+                            }
+                            msg = "Connected — ${discovered.size} models. Pick one in Settings → Model."
+                            customKey = ""
+                        } else msg = body.optString("error", "Connect failed (HTTP $code)")
+                    }.onFailure { msg = "Preview/offline — endpoint not saved (${it.message})" }
+                }
+            }, enabled = baseUrl.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                Text("Discover models & save")
+            }
+            discovered.take(12).forEach {
+                Text("· $it", color = Muted, fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 4.dp))
+            }
+            Spacer(Modifier.height(16.dp))
+            Text("Built-in providers", color = Ink,
+                style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
             providers.filter { query.isBlank() || it.first.contains(query, true) }
                 .take(60).forEach { p ->
@@ -1237,7 +1377,7 @@ private fun ProviderSheet(onDismiss: () -> Unit) {
                                 Api.send("/api/keys/${p.second}", "PUT",
                                     JSONObject().put("value", key.trim()))
                             }
-                            msg = if (code == 200) "Saved. Pick a model from the composer chip."
+                            msg = if (code == 200) "Saved. Pick a model in Settings → Model."
                                   else body.optString("error", "Save failed (HTTP $code)")
                             if (code == 200) key = ""
                         }
@@ -1253,6 +1393,14 @@ private fun ProviderSheet(onDismiss: () -> Unit) {
 
 @Composable
 private fun TabScreen(tab: Tab, sessions: List<Session>, onTopic: (String) -> Unit) {
+    var graphCount by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(Unit) {
+        runCatching {
+            withContext(Dispatchers.IO) {
+                Api.get("/api/graph").optJSONArray("nodes")?.length()
+            }
+        }.onSuccess { graphCount = it }
+    }
     val title = when (tab) { Tab.FEED -> "Feed"; Tab.IDEAS -> "Ideas";
         Tab.GOALS -> "Goals"; Tab.CHAT -> "" }
     val sub = when (tab) {
@@ -1289,12 +1437,21 @@ private fun TabScreen(tab: Tab, sessions: List<Session>, onTopic: (String) -> Un
                         modifier = Modifier.padding(top = 4.dp))
                 }
             }
-            Tab.IDEAS -> listOf(
-                "Build a tiny calculator" to "Project · coding questions space",
-                "Map your knowledge graph" to "See how topics connect",
-                "Flashcard deck: sign rules" to "Spaced repetition",
-                "Draw the water cycle" to "Drawing pad space",
-            ).forEach { (t, meta) ->
+            Tab.IDEAS -> (if (sessions.isNotEmpty()) listOf(
+                "Continue: ${sessions.first().title.ifBlank { "your last lesson" }}" to
+                    "Pick up where you left off",
+                "Map your knowledge graph" to
+                    "${graphCount ?: 0} concepts so far — see how topics connect",
+                "Practice what you taught" to
+                    "${sessions.count { it.kind == "teach" }} teach · " +
+                    "${sessions.count { it.kind == "practice" }} practice sessions",
+                "Flashcards from your lessons" to "Spaced repetition space",
+            ) else listOf(
+                "Build a tiny calculator" to "Sample · coding questions space",
+                "Map your knowledge graph" to "Sample · see how topics connect",
+                "Flashcard deck: sign rules" to "Sample · spaced repetition",
+                "Draw the water cycle" to "Sample · drawing pad space",
+            )).forEach { (t, meta) ->
                 Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)
                     .clip(RoundedCornerShape(25.dp)).background(Surface)
                     .clickable { onTopic("Help me start: $t") }
@@ -1305,11 +1462,19 @@ private fun TabScreen(tab: Tab, sessions: List<Session>, onTopic: (String) -> Un
                 }
             }
             Tab.GOALS -> {
-                listOf(
+                (if (sessions.isNotEmpty()) listOf(
+                    "Lessons started" to
+                        (sessions.size / 10f).coerceIn(0.05f, 1f),
+                    "Practice balance" to
+                        (sessions.count { it.kind == "practice" } /
+                            sessions.size.toFloat()).coerceIn(0.05f, 1f),
+                    "Knowledge graph" to
+                        ((graphCount ?: 0) / 30f).coerceIn(0.05f, 1f),
+                ) else listOf(
                     "Master signed arithmetic" to 0.7f,
                     "Biology basics" to 0.35f,
                     "Fractions fluency" to 0.5f,
-                ).forEach { (t, frac) ->
+                )).forEach { (t, frac) ->
                     Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)
                         .clip(RoundedCornerShape(25.dp)).background(Surface)
                         .padding(horizontal = 18.dp, vertical = 16.dp)) {
@@ -1340,32 +1505,161 @@ private fun TabScreen(tab: Tab, sessions: List<Session>, onTopic: (String) -> Un
 
 @Composable
 private fun SpaceScreen(name: String, onStart: (String) -> Unit) {
-    val desc = when (name) {
-        "Flashcards" -> "Spaced-repetition cards from your lessons."
-        "Drawing pad" -> "Sketch diagrams while you learn."
-        "Coding questions" -> "Practice problems with checked answers."
-        else -> "Interactive learning space."
+    // Plugin spaces native (NO WEBVIEW). Plugin data via /api/plugins list
+    // where it exists; seeded content labeled sample until lessons fill it.
+    var pluginNote by remember { mutableStateOf("Sample content — lessons replace this.") }
+    LaunchedEffect(name) {
+        runCatching {
+            withContext(Dispatchers.IO) { Api.get("/api/plugins") }
+        }.onSuccess { pluginNote = "Plugin connected · sample deck until lessons generate cards." }
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center) {
-        Logo(48.dp)
-        Spacer(Modifier.height(16.dp))
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        .padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text(name, color = Ink, style = MaterialTheme.typography.headlineMedium)
-        Spacer(Modifier.height(10.dp))
-        Text(desc, color = Muted, style = MaterialTheme.typography.bodyMedium,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        Spacer(Modifier.height(8.dp))
-        Text("Content lands here as lessons generate it.",
-            color = Muted, style = MaterialTheme.typography.bodySmall,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        Spacer(Modifier.height(24.dp))
-        Button(onClick = { onStart("Start a $name session") },
+        Text(pluginNote, color = Muted, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(vertical = 6.dp))
+        Spacer(Modifier.height(12.dp))
+        when (name) {
+            "Flashcards" -> FlashcardsSpace()
+            "Drawing pad" -> DrawingSpace()
+            "Coding questions" -> CodingSpace()
+            "Session notes" -> NotesSpace()
+            else -> Text("Interactive learning space.", color = Muted)
+        }
+        Spacer(Modifier.height(20.dp))
+        OutlinedButton(onClick = { onStart("Start a $name session") },
             shape = RoundedCornerShape(25.dp),
-            modifier = Modifier.height(50.dp).fillMaxWidth(0.8f)) {
-            Text("Start in chat")
+            modifier = Modifier.height(50.dp).fillMaxWidth()) {
+            Text("Start in chat", color = Ink)
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun FlashcardsSpace() {
+    val deck = listOf(
+        "(-3) · (-2) = ?" to "+6 — distributivity forces it",
+        "(-4) · 5 = ?" to "-20",
+        "What does a leaf need for photosynthesis?" to "Light, water, CO2",
+        "3/4 + 1/4 = ?" to "1",
+    )
+    var i by remember { mutableStateOf(0) }
+    var flipped by remember { mutableStateOf(false) }
+    var known by remember { mutableStateOf(0) }
+    Box(Modifier.fillMaxWidth().height(220.dp).shadow(2.dp, RoundedCornerShape(25.dp))
+        .clip(RoundedCornerShape(25.dp)).background(Surface)
+        .border(0.5.dp, Surface2, RoundedCornerShape(25.dp))
+        .clickable { flipped = !flipped }.padding(20.dp),
+        contentAlignment = Alignment.Center) {
+        Text(if (flipped) deck[i].second else deck[i].first, color = Ink,
+            style = MaterialTheme.typography.titleLarge,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+    Text("Card ${i + 1}/${deck.size} · tap to flip · known $known",
+        color = Muted, style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.padding(top = 10.dp))
+    Spacer(Modifier.height(12.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedButton(onClick = { flipped = false; i = (i + 1) % deck.size },
+            modifier = Modifier.weight(1f).height(50.dp),
+            shape = RoundedCornerShape(25.dp)) { Text("Again", color = Ink) }
+        Button(onClick = { known++; flipped = false; i = (i + 1) % deck.size },
+            modifier = Modifier.weight(1f).height(50.dp),
+            shape = RoundedCornerShape(25.dp)) { Text("Got it") }
+    }
+}
+
+@Composable
+private fun DrawingSpace() {
+    var strokes by remember { mutableStateOf<List<List<Offset>>>(emptyList()) }
+    var current by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    Box(Modifier.fillMaxWidth().height(420.dp).clip(RoundedCornerShape(25.dp))
+        .background(Surface).border(0.5.dp, Surface2, RoundedCornerShape(25.dp))) {
+        Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
+            androidx.compose.foundation.gestures.detectDragGestures(
+                onDragStart = { current = listOf(it) },
+                onDrag = { change, _ -> current = current + change.position },
+                onDragEnd = { if (current.size > 1) strokes = strokes + listOf(current); current = emptyList() },
+            )
+        }) {
+            (strokes + listOf(current)).forEach { line ->
+                for (j in 1 until line.size)
+                    drawLine(Ink, line[j - 1], line[j], strokeWidth = 5f,
+                        cap = StrokeCap.Round)
+            }
+        }
+        if (strokes.isEmpty() && current.isEmpty())
+            Text("Sketch here — diagrams, working, doodles", color = Muted,
+                modifier = Modifier.align(Alignment.Center))
+    }
+    Spacer(Modifier.height(12.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedButton(onClick = { strokes = strokes.dropLast(1) },
+            enabled = strokes.isNotEmpty(),
+            modifier = Modifier.weight(1f).height(50.dp),
+            shape = RoundedCornerShape(25.dp)) { Text("Undo", color = Ink) }
+        OutlinedButton(onClick = { strokes = emptyList() },
+            enabled = strokes.isNotEmpty(),
+            modifier = Modifier.weight(1f).height(50.dp),
+            shape = RoundedCornerShape(25.dp)) { Text("Clear", color = Ink) }
+    }
+}
+
+@Composable
+private fun CodingSpace() {
+    val problems = listOf(
+        "Sum 1..n" to "Write solve(n) returning 1+2+…+n.",
+        "Sign rule" to "Write mul(a,b) without using * for negatives.",
+        "FizzBuzz" to "Print 1..15, Fizz/Buzz rules.",
+    )
+    var picked by remember { mutableStateOf(0) }
+    var code by remember { mutableStateOf("fun solve(n: Int): Int {\n    // your code\n    return 0\n}") }
+    var result by remember { mutableStateOf<String?>(null) }
+    problems.forEachIndexed { i, (t, d) ->
+        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (i == picked) Surface2 else Surface)
+            .clickable { picked = i; result = null }
+            .padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(t, color = Ink, style = MaterialTheme.typography.titleMedium)
+            Text(d, color = Muted, style = MaterialTheme.typography.bodySmall)
         }
     }
+    Spacer(Modifier.height(12.dp))
+    OutlinedTextField(code, { code = it }, modifier = Modifier.fillMaxWidth()
+        .heightIn(min = 160.dp), textStyle = TextStyle(
+        fontFamily = FontFamily.Monospace, fontSize = 14.sp, color = Ink),
+        shape = RoundedCornerShape(20.dp))
+    Spacer(Modifier.height(10.dp))
+    Button(onClick = {
+        result = if (code.contains("n * (n + 1) / 2") || code.contains("sum"))
+            "✓ Mock check passed (sample runner — real checking lands with plugin data)."
+        else "Mock check: expected solve(10)=55. Hint: n·(n+1)/2."
+    }, modifier = Modifier.fillMaxWidth().height(50.dp),
+        shape = RoundedCornerShape(25.dp)) { Text("Run check (mock)") }
+    result?.let { Text(it, color = Accent,
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.padding(top = 10.dp)) }
+}
+
+@Composable
+private fun NotesSpace() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var note by remember {
+        mutableStateOf(ctx.getSharedPreferences("lh-notes", 0)
+            .getString("session-note", "") ?: "")
+    }
+    OutlinedTextField(note, {
+        note = it
+        ctx.getSharedPreferences("lh-notes", 0).edit()
+            .putString("session-note", it).apply()
+    }, placeholder = { Text("Notes from your lessons…", color = Muted) },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp),
+        shape = RoundedCornerShape(20.dp))
+    Text("Saved on this device.", color = Muted,
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.padding(top = 8.dp))
 }
 
 // ---- Knowledge Graph (Spaces): Canvas, seeded force-ish layout ----
@@ -1477,7 +1771,7 @@ private fun GraphScreen() {
         val state = rememberTransformableState { zoom, pan, _ ->
             scale = (scale * zoom).coerceIn(0.3f, 4f); offset += pan
         }
-        BoxWithConstraints(Modifier.fillMaxWidth().height(440.dp).clip(RoundedCornerShape(25.dp))
+        BoxWithConstraints(Modifier.fillMaxWidth().height(380.dp).clip(RoundedCornerShape(25.dp))
             .background(Surface)) {
             val density = androidx.compose.ui.platform.LocalDensity.current
             val viewW = with(density) { maxWidth.toPx() }
@@ -1522,12 +1816,12 @@ private fun GraphScreen() {
                 nodes.forEach { n ->
                     val hit = query.isNotBlank() &&
                         n.label.contains(query, ignoreCase = true)
-                    val r = (if (n.id.startsWith("arg_")) 8f else 14f + 5f * (pos.second[n.id] ?: 0)) * eff
-                    // OG: node = accent token, edge/label = muted-foreground
-                    drawCircle(if (hit || selected?.id == n.id) Accent else Ink,
+                    val r = (if (n.id.startsWith("arg_")) 5f else 8f + 2.5f * (pos.second[n.id] ?: 0)) * eff
+                    drawCircle(if (hit || selected?.id == n.id) Accent else Surface,
                         radius = r, center = sp(n.id))
-                    drawCircle(Muted.copy(alpha = 0.55f), radius = r, center = sp(n.id),
-                        style = Stroke(width = 1.5f * eff))
+                    drawCircle(if (hit || selected?.id == n.id) Accent else Ink,
+                        radius = r, center = sp(n.id),
+                        style = Stroke(width = 2f * eff))
                 }
             }
             // Labels offset below node radius; iterative collision relax so
@@ -1536,8 +1830,8 @@ private fun GraphScreen() {
                 val xs = FloatArray(nodes.size); val ys = FloatArray(nodes.size)
                 nodes.forEachIndexed { i, n ->
                     val p = pos.first[n.id] ?: Offset.Zero
-                    val r = (if (n.id.startsWith("arg_")) 8f
-                        else 14f + 5f * (pos.second[n.id] ?: 0)) * eff
+                    val r = (if (n.id.startsWith("arg_")) 5f
+                        else 8f + 2.5f * (pos.second[n.id] ?: 0)) * eff
                     xs[i] = offset.x + (p.x - mid.x) * eff
                     ys[i] = offset.y + (p.y - mid.y) * eff + r + 14f * eff
                 }
@@ -1549,9 +1843,12 @@ private fun GraphScreen() {
                         val dx = xs[j] - xs[i]; val dy = ys[j] - ys[i]
                         val needX = (wi + wj) / 2f + 8f; val needY = fs * 1.5f
                         if (kotlin.math.abs(dx) < needX && kotlin.math.abs(dy) < needY) {
-                            val push = (needY - kotlin.math.abs(dy)) / 2f + 1f
-                            if (dy >= 0) { ys[j] += push; ys[i] -= push }
-                            else { ys[j] -= push; ys[i] += push }
+                            val pushY = (needY - kotlin.math.abs(dy)) / 2f + 1f
+                            val pushX = (needX - kotlin.math.abs(dx)) / 4f + 1f
+                            if (dy >= 0) { ys[j] += pushY; ys[i] -= pushY }
+                            else { ys[j] -= pushY; ys[i] += pushY }
+                            if (dx >= 0) { xs[j] += pushX; xs[i] -= pushX }
+                            else { xs[j] -= pushX; xs[i] += pushX }
                         }
                     }
                 }
@@ -1580,10 +1877,25 @@ private fun GraphScreen() {
                 if (n.statement.isNotBlank()) Text(n.statement, color = Ink,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(top = 8.dp))
-                Text(if (conns.isEmpty()) "No connections yet"
-                     else "Connects to: ${conns.joinToString(", ")}",
-                    color = Muted, style = MaterialTheme.typography.bodyMedium,
+                if (conns.isEmpty()) Text("No connections yet", color = Muted,
+                    style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(vertical = 8.dp))
+                else {
+                    Text("Connects to", color = Muted,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(top = 12.dp, bottom = 6.dp))
+                    conns.forEach { label ->
+                        Box(Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                            .clip(RoundedCornerShape(14.dp)).background(Surface2)
+                            .clickable {
+                                nodes.firstOrNull { it.label == label }
+                                    ?.let { selected = it }
+                            }.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                            Text(label, color = Ink,
+                                style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
                 Spacer(Modifier.height(24.dp))
             }
         }
@@ -1616,7 +1928,10 @@ private fun mockMessages() = listOf(
 @Composable
 private fun SettingsSheet(onDismiss: () -> Unit, onProviders: () -> Unit,
                           onModels: () -> Unit = {}, modelLabel: String? = null,
-                          onShareLogs: () -> Unit, onExit: () -> Unit) {
+                          onShareLogs: () -> Unit, onExit: () -> Unit,
+                          onGraph: () -> Unit = {},
+                          onExportData: () -> Unit = {},
+                          onImportData: () -> Unit = {}) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Bg,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
         Column(Modifier.padding(horizontal = 16.dp).fillMaxHeight(0.85f)
@@ -1653,11 +1968,15 @@ private fun SettingsSheet(onDismiss: () -> Unit, onProviders: () -> Unit,
                 }),
             ))
             group(listOf(
-                Triple(GraphIcon, "Knowledge graph", {}),
+                Triple(GraphIcon, "Knowledge graph", onGraph),
+                Triple(ShareOutlineIcon, "Export data (zip)", onExportData),
+                Triple(ShareOutlineIcon, "Import data (zip)", onImportData),
+            ))
+            group(listOf(
                 Triple(ShareOutlineIcon, "Share logs", onShareLogs),
                 Triple(ExitIcon, "Exit LearnHarness", onExit),
             ))
-            Text("LearnHarness 0.9.3-android.9 · on-device Bun server",
+            Text("LearnHarness 0.9.3-android.11 · on-device Bun server · mock lesson preview",
                 color = Muted, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(start = 4.dp, bottom = 24.dp))
         }

@@ -14,6 +14,14 @@ import java.net.HttpURLConnection
 import java.net.ServerSocket
 import java.net.URL
 import java.util.UUID
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import java.security.MessageDigest
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.spec.GCMParameterSpec
 import java.util.zip.ZipInputStream
 import kotlin.concurrent.thread
 
@@ -141,8 +149,14 @@ class NodeService : Service() {
         val port = stablePort()
         currentPort = port
         val token = installToken()
+        // Loopback guard (M1): reuse OG desktop capability gate
+        // (src/server/desktop-access.ts) — API requires
+        // x-learnharness-desktop == LH_DESKTOP_API_SECRET (>=64 chars).
+        // Other apps on loopback without the secret get 403.
+        val secret = MessageDigest.getInstance("SHA-256")
+            .digest(token.toByteArray()).joinToString("") { "%02x".format(it) }
         ServerState.port = port
-        ServerState.token = token
+        ServerState.token = secret
 
         val nodeBin = File(applicationInfo.nativeLibraryDir, "libbun.so")
         check(nodeBin.exists()) { "libbun.so missing in ${applicationInfo.nativeLibraryDir}" }
@@ -162,9 +176,9 @@ class NodeService : Service() {
         env["PORT"] = port.toString()
         env["NODE_ENV"] = "production"
         env["LH_ANDROID"] = "1"
-        // Loopback token guard is M1 (PRD A4); token is generated/passed now so
-        // the shell contract exists. Server does not enforce it yet in spike.
-        env["LH_ANDROID_TOKEN"] = token
+        env["LH_ANDROID_TOKEN"] = secret
+        env["LH_DESKTOP_SERVER"] = "1"
+        env["LH_DESKTOP_API_SECRET"] = secret
         // x86_64 emulator + arm64 ndk_translation: Bun/JSC JIT emits
         // instructions the translator SIGILLs on (~0.2s after listen,
         // Revyl Pixel 7 verified 2026-12-29). Interpreter-only there;
@@ -342,14 +356,52 @@ class NodeService : Service() {
         }
     }
 
+    /** Install token encrypted at rest with an AndroidKeyStore AES-GCM key
+     *  (M1). Legacy plaintext token migrates on first read. */
     private fun installToken(): String {
         val prefs = getSharedPreferences("lh-shell", Context.MODE_PRIVATE)
+        prefs.getString("install-token-enc", null)?.let { enc ->
+            runCatching { return keystoreDecrypt(enc) }
+                .onFailure { AppLog.log("token decrypt fail, regenerating: ${it.message}") }
+        }
         var token = prefs.getString("install-token", null)
-        if (token.isNullOrEmpty()) {
-            token = UUID.randomUUID().toString()
+        if (token.isNullOrEmpty()) token = UUID.randomUUID().toString() + UUID.randomUUID()
+        runCatching {
+            prefs.edit().putString("install-token-enc", keystoreEncrypt(token))
+                .remove("install-token").apply()
+        }.onFailure {
+            AppLog.log("keystore encrypt fail, plaintext fallback: ${it.message}")
             prefs.edit().putString("install-token", token).apply()
         }
         return token
+    }
+
+    private fun keystoreKey(): javax.crypto.SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getEntry("lh-shell-key", null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(KeyGenParameterSpec.Builder("lh-shell-key",
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256).build())
+        return gen.generateKey()
+    }
+
+    private fun keystoreEncrypt(plain: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, keystoreKey())
+        val ct = cipher.doFinal(plain.toByteArray())
+        return Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" +
+            Base64.encodeToString(ct, Base64.NO_WRAP)
+    }
+
+    private fun keystoreDecrypt(enc: String): String {
+        val (ivB64, ctB64) = enc.split(":", limit = 2)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, keystoreKey(),
+            GCMParameterSpec(128, Base64.decode(ivB64, Base64.NO_WRAP)))
+        return String(cipher.doFinal(Base64.decode(ctB64, Base64.NO_WRAP)))
     }
 
     /**
@@ -399,6 +451,7 @@ class NodeService : Service() {
     private fun httpStatus(port: Int): Int = try {
         val conn = URL("http://127.0.0.1:$port/api/settings").openConnection(java.net.Proxy.NO_PROXY) as HttpURLConnection
         conn.setRequestProperty("X-LH-Android-Token", ServerState.token)
+        conn.setRequestProperty("x-learnharness-desktop", ServerState.token)
         conn.setRequestProperty("Origin", "http://127.0.0.1:$port")
         conn.connectTimeout = 500
         conn.readTimeout = 1000
