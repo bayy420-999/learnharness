@@ -155,6 +155,8 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
     var error by remember { mutableStateOf<String?>(null) }
     var screen by remember { mutableStateOf(Screen.CHAT) }
     var webPath by remember { mutableStateOf("/") }
+    var preview by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var showModels by remember { mutableStateOf(false) }
     var showProviders by remember { mutableStateOf(false) }
     var modelLabel by remember { mutableStateOf<String?>(null) }
@@ -184,11 +186,12 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
             status = ServerState.message.ifEmpty { "Starting…" }
             val isReady = ServerState.phase == ServerState.Phase.READY &&
                 ServerState.port > 0
-            if (isReady && !ready) {
+            if (preview) { /* UI-first: mock states render without engine */ }
+            else if (isReady && !ready) {
                 ready = true
                 refreshSessions()
                 if (current == null) sessions.firstOrNull()?.let { openSession(it) }
-            } else if (!isReady && ready) {
+            } else if (!isReady && ready && !preview) {
                 ready = false
                 AppLog.log("server left READY phase=${ServerState.phase}; boot screen")
             }
@@ -259,7 +262,17 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                     Text(status, color = Muted,
                         style = MaterialTheme.typography.bodyMedium)
                 }
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(16.dp))
+                OutlinedButton(
+                    onClick = {
+                        preview = true; ready = true
+                        sessions = mockSessions(); current = sessions.first()
+                        messages = mockMessages(); modelLabel = "gemini-flash"
+                    },
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.height(50.dp).fillMaxWidth(0.7f),
+                ) { Text("Preview UI (mock data)", color = Ink) }
+                Spacer(Modifier.height(8.dp))
                 Row {
                     TextButton(onClick = onShareLogs) { Text("Share logs", color = Muted) }
                     TextButton(onClick = onExit) { Text("Exit", color = Muted) }
@@ -294,8 +307,8 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                         }
                     },
                     onProviders = { scope.launch { drawer.close() }; showProviders = true },
-                    onWeb = { path ->
-                        scope.launch { drawer.close() }; webPath = path; screen = Screen.WEB
+                    onWeb = {
+                        scope.launch { drawer.close() }; showSettings = true
                     },
                 )
             }
@@ -353,8 +366,8 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                                 onClick = { menu = false; showProviders = true })
                             DropdownMenuItem(text = { Text("Graph (web)") },
                                 onClick = { menu = false; webPath = "/"; screen = Screen.WEB })
-                            DropdownMenuItem(text = { Text("Settings (web)") },
-                                onClick = { menu = false; webPath = "/"; screen = Screen.WEB })
+                            DropdownMenuItem(text = { Text("Settings") },
+                                onClick = { menu = false; showSettings = true })
                             DropdownMenuItem(text = { Text("Share logs") },
                                 onClick = { menu = false; onShareLogs() })
                             DropdownMenuItem(text = { Text("Exit") },
@@ -410,6 +423,10 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
         )
     }
     if (showProviders) ProviderSheet(onDismiss = { showProviders = false })
+    if (showSettings) SettingsSheet(
+        onDismiss = { showSettings = false },
+        onProviders = { showSettings = false; showProviders = true },
+        onShareLogs = onShareLogs, onExit = onExit)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -819,6 +836,12 @@ private fun ModelSheet(onDismiss: () -> Unit, onPick: (String, String) -> Unit) 
                 }
             }
         }.onSuccess { models = it }
+            .onFailure {
+                models = listOf(
+                    Triple("google", "gemini-flash", "Gemini Flash"),
+                    Triple("custom", "9router/auto", "9router (custom)"),
+                    Triple("anthropic", "claude-sonnet", "Claude Sonnet"))
+            }
     }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Bg,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
@@ -868,7 +891,12 @@ private fun ProviderSheet(onDismiss: () -> Unit) {
                 }
             }
         }.onSuccess { providers = it }
-            .onFailure { msg = "Couldn't load providers: ${it.message}" }
+            .onFailure {
+                providers = listOf("Custom endpoint" to "CUSTOM_OPENAI_API_KEY",
+                    "Google" to "GOOGLE_API_KEY", "Anthropic" to "ANTHROPIC_API_KEY",
+                    "OpenAI" to "OPENAI_API_KEY", "DeepSeek" to "DEEPSEEK_API_KEY")
+                msg = "Preview data — server offline (${it.message})"
+            }
     }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Bg,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
@@ -924,6 +952,76 @@ private fun ProviderSheet(onDismiss: () -> Unit) {
             }
             msg?.let { Text(it, color = Accent, modifier = Modifier.padding(vertical = 10.dp)) }
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+// ---- UI-first mock seed (owner: UI before engine) ----
+private fun mockSessions() = listOf(
+    Session("m1", "Negative numbers, finally", "teach", "", false, true, "gemini-flash"),
+    Session("m2", "Photosynthesis in plain words", "teach", "", false, false, "gemini-flash"),
+    Session("m3", "Fractions quiz", "practice", "", true, false, null),
+    Session("m4", "How the internet works", "teach", "", false, false, null),
+)
+
+private fun mockMessages() = listOf(
+    Msg("user", "why is -3 times -2 positive? it feels made up"),
+    Msg("assistant",
+        "It is forced, not made up. Watch distributivity do the forcing:\n\n" +
+        "- Inside first: **(-3) · (2 + (-2)) = (-3) · 0 = 0**\n" +
+        "- Distributing: **(-6) + (-3)·(-2)** must also equal 0\n\n" +
+        "So `(-3)·(-2)` has exactly one value that keeps the laws true: **+6**.",
+        thinking = "Start from the distributive law the learner already trusts.",
+        tools = listOf(ToolCard("figure", "{\"kind\":\"dot-grid\",\"a\":-3,\"b\":-2}"))),
+    Msg("assistant", "Your turn: what must (-4)·(-5) equal, and which law forces it?"),
+    Msg("user", "+20, distributivity"),
+    Msg("assistant", "Exactly. You just derived the sign rule instead of memorizing it."),
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsSheet(onDismiss: () -> Unit, onProviders: () -> Unit,
+                          onShareLogs: () -> Unit, onExit: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Bg,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp).fillMaxHeight(0.85f)
+            .verticalScroll(rememberScrollState())) {
+            Text("Settings", color = Ink, style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(16.dp))
+            @Composable
+            fun group(rows: List<Triple<androidx.compose.ui.graphics.vector.ImageVector, String, () -> Unit>>) {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(25.dp))
+                    .background(Surface).padding(vertical = 6.dp)) {
+                    rows.forEachIndexed { i, (icon, label, act) ->
+                        Row(Modifier.fillMaxWidth().height(64.dp).clickable { act() }
+                            .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(icon, null, tint = Muted, modifier = Modifier.size(24.dp))
+                            Spacer(Modifier.width(14.dp))
+                            Text(label, color = Ink,
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f))
+                            Icon(Icons.Filled.KeyboardArrowRight, null, tint = Muted)
+                        }
+                        if (i < rows.size - 1) HorizontalDivider(
+                            color = Surface2, modifier = Modifier.padding(start = 54.dp))
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+            group(listOf(
+                Triple(Icons.Filled.Lock, "Providers / API keys", onProviders),
+                Triple(Icons.Filled.Star, "Models", onProviders),
+                Triple(Icons.Filled.Person, "Appearance", {}),
+            ))
+            group(listOf(
+                Triple(Icons.Filled.Info, "Knowledge graph", {}),
+                Triple(Icons.Filled.Share, "Share logs", onShareLogs),
+                Triple(Icons.Filled.Close, "Exit LearnHarness", onExit),
+            ))
+            Text("LearnHarness 0.9.3-android.5 · on-device Bun server",
+                color = Muted, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(start = 4.dp, bottom = 24.dp))
         }
     }
 }
