@@ -937,9 +937,8 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
         onExportData = onExportData, onImportData = onImportData)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-@OptIn(ExperimentalFoundationApi::class)
 private fun DrawerContent(
     sessions: List<Session>, currentId: String?,
     onPick: (Session) -> Unit, onNew: (String) -> Unit,
