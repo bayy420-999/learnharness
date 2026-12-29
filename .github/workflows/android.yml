@@ -49,11 +49,15 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
-
+      # No setup-android action: ubuntu-latest ships the Android SDK, and
+      # setup-android@v3 breaks on the removed sdkmanager 'tools' package.
       - name: Install Android SDK packages + patchelf
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          rm -rf "$ANDROID_SDK_ROOT/tools" "$ANDROID_HOME/tools" 2>/dev/null || true
+          echo "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
           sudo apt-get update -qq && sudo apt-get install -y -qq patchelf
 
       # No committed Gradle wrapper: gradle-wrapper.jar is binary and this
