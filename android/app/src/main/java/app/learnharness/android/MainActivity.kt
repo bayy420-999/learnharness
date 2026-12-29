@@ -43,7 +43,9 @@ class MainActivity : Activity() {
             when {
                 phase == ServerState.Phase.READY && port > 0 && loadedPort != port -> {
                     loadedPort = port
-                    statusView.visibility = View.GONE
+                    // Splash stays on top until onPageFinished: READY now
+                    // means the API answers, first page render may lag.
+                    statusView.text = "LearnHarness\n\nLoading UI…"
                     webView.visibility = View.VISIBLE
                     webView.loadUrl(
                         "http://127.0.0.1:$port/",
@@ -86,6 +88,14 @@ class MainActivity : Activity() {
             settings.mediaPlaybackRequiresUserGesture = false
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             settings.cacheMode = WebSettings.LOAD_DEFAULT
+            // Mobile scaling: honor the page viewport meta at device width,
+            // no desktop overview zoom-out. Layout pass is in globals.css
+            // under the <=768px breakpoint.
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = false
+            settings.textZoom = 100
+            settings.setSupportZoom(false)
+            settings.builtInZoomControls = false
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                     AppLog.log("webview page started: $url")
@@ -93,6 +103,7 @@ class MainActivity : Activity() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     AppLog.log("webview page finished: $url")
                     AppLog.mark("page load finished")
+                    statusView.visibility = View.GONE
                 }
                 override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                     AppLog.log("webview error url=${request?.url} code=${error?.errorCode} desc=${error?.description}")
@@ -121,10 +132,42 @@ class MainActivity : Activity() {
             setMargins(0, 0, 24, 24)
         }
         root.addView(shareButton, btnParams)
+        val exitButton = Button(this).apply {
+            text = "Exit"
+            textSize = 12f
+            alpha = 0.85f
+            setOnClickListener { exitApp("in-app Exit button") }
+        }
+        val exitParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.START
+            setMargins(24, 0, 0, 24)
+        }
+        root.addView(exitButton, exitParams)
         setContentView(root)
 
+        if (intent?.getBooleanExtra(EXTRA_EXIT, false) == true) {
+            exitApp("notification Exit")
+            return
+        }
         ContextCompat.startForegroundService(this, Intent(this, NodeService::class.java))
         handler.post(poll)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_EXIT, false)) exitApp("notification Exit (onNewIntent)")
+    }
+
+    /** Explicit exit: stop service (kills Bun, frees port), finish activity. */
+    private fun exitApp(why: String) {
+        AppLog.log("exitApp: $why")
+        startService(
+            Intent(this, NodeService::class.java).setAction(NodeService.ACTION_STOP)
+        )
+        finishAndRemoveTask()
     }
 
     private fun shareLogs() {
@@ -135,7 +178,7 @@ class MainActivity : Activity() {
         val intent = ShareIntent(ShareIntent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(ShareIntent.EXTRA_STREAM, uri)
-            putExtra(ShareIntent.EXTRA_SUBJECT, "LearnHarness spike log")
+            putExtra(ShareIntent.EXTRA_SUBJECT, "LearnHarness log")
             addFlags(ShareIntent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         startActivity(ShareIntent.createChooser(intent, "Share LearnHarness log"))
@@ -144,6 +187,10 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         handler.removeCallbacks(poll)
         super.onDestroy()
+    }
+
+    companion object {
+        const val EXTRA_EXIT = "app.learnharness.android.EXIT"
     }
 
     @Deprecated("Deprecated in Java")

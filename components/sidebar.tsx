@@ -71,6 +71,12 @@ import { FilePathDropZone } from "@/components/file-path-drop-zone";
 import type { DesktopUIPreferences } from "@/components/ui-preferences";
 export const SIDEBAR_AUTOCLOSE = 928;
 
+/* The globals.css mobile breakpoint (Android fork): at or below it the
+   sidebar is an overlay drawer. Guarded — some test DOMs have no
+   matchMedia, and they must keep the desktop behavior. */
+const MOBILE_QUERY = "(max-width: 768px)";
+const isMobileViewport = () => typeof window.matchMedia === "function" && window.matchMedia(MOBILE_QUERY).matches;
+
 // Module scope, guarded for SSR (the server has no navigator).
 const IS_ELECTRON = typeof navigator !== "undefined" && navigator.userAgent.includes("Electron");
 
@@ -165,8 +171,11 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 		void window.lh?.getZoom?.().then(setZoomVar);
 
 		const stored = localStorage.getItem(STORAGE_KEY);
-		// Default: open (first run introduces the sidebar).
-		setOpen(stored === null ? true : stored === "1");
+		// Default: open (first run introduces the sidebar). On a phone
+		// (<=768px, the globals.css mobile breakpoint) the sidebar is an
+		// overlay drawer and starts closed instead; the stored
+		// preference is left untouched so widening restores it.
+		setOpen(!isMobileViewport() && (stored === null ? true : stored === "1"));
 		setMounted(true);
 		return () => off?.();
 	}, []);
@@ -182,6 +191,63 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 		window.addEventListener("resize", onResize);
 		return () => window.removeEventListener("resize", onResize);
 	}, []);
+
+	// Mobile drawer (<=768px): navigation dismisses it (tapping a
+	// session must reveal the session), and crossing the breakpoint
+	// closes it going narrow / restores the stored preference going
+	// wide. Neither writes the preference — only toggle() does.
+	const pathname = usePathname();
+	useEffect(() => {
+		if (isMobileViewport()) setOpen(false);
+	}, [pathname]);
+	useEffect(() => {
+		if (typeof window.matchMedia !== "function") return;
+		const query = window.matchMedia(MOBILE_QUERY);
+		const onChange = () => {
+			if (query.matches) setOpen(false);
+			else setOpen(localStorage.getItem(STORAGE_KEY) !== "0");
+		};
+		query.addEventListener("change", onChange);
+		return () => query.removeEventListener("change", onChange);
+	}, []);
+
+	// Mobile drawer gestures (<=768px): edge-swipe opens, swipe-left
+	// or a scrim tap (past the drawer's min(18rem, 85dvw) width)
+	// closes. Passive listeners, horizontal-dominant only, and never
+	// while a dialog/menu owns the screen. Like the navigation
+	// dismiss above, gestures do not write the stored preference.
+	useEffect(() => {
+		const mobile = isMobileViewport;
+		let start: { x: number; y: number } | null = null;
+		const onTouchStart = (event: TouchEvent) => {
+			const touch = event.changedTouches[0];
+			start = touch ? { x: touch.clientX, y: touch.clientY } : null;
+		};
+		const onTouchEnd = (event: TouchEvent) => {
+			const touch = event.changedTouches[0];
+			if (!start || !touch) return;
+			const dx = touch.clientX - start.x;
+			const dy = Math.abs(touch.clientY - start.y);
+			const fromEdge = start.x <= 24;
+			start = null;
+			if (!mobile() || dy > 40 || document.querySelector('[role="dialog"], [role="menu"]')) return;
+			if (open && dx < -70) setOpen(false);
+			else if (!open && fromEdge && dx > 70) setOpen(true);
+		};
+		const onClick = (event: MouseEvent) => {
+			if (!open || !mobile()) return;
+			const drawerWidth = Math.min(288, window.innerWidth * 0.85);
+			if (event.clientX > drawerWidth && !(event.target instanceof Element && event.target.closest('[data-lh-panel="sidebar"]'))) setOpen(false);
+		};
+		document.addEventListener("touchstart", onTouchStart, { passive: true });
+		document.addEventListener("touchend", onTouchEnd, { passive: true });
+		document.addEventListener("click", onClick);
+		return () => {
+			document.removeEventListener("touchstart", onTouchStart);
+			document.removeEventListener("touchend", onTouchEnd);
+			document.removeEventListener("click", onClick);
+		};
+	}, [open]);
 
 	const toggle = useCallback(() => {
 		// Opening while narrow (auto-closed, or the user's own closed-at-

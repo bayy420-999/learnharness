@@ -13,8 +13,8 @@ android {
         applicationId = "app.learnharness.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.9.3-android.1-spike"
+        versionCode = 2
+        versionName = "0.9.3-android.2"
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -31,7 +31,7 @@ android {
 
     packaging {
         jniLibs {
-            // Node binary ships as libnode.so in jniLibs; it must be extracted
+            // Bun binary ships as libbun.so in jniLibs; it must be extracted
             // to nativeLibraryDir (only exec-allowed location under W^X).
             useLegacyPackaging = true
         }

@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Fetch pinned Termux Node + deps, stage as jniLibs lib*.so for the Android shell.
+"""Fetch pinned Termux Bun + deps, stage as jniLibs lib*.so for the Android shell.
+
+Filename kept as stage-node.py so the CI workflow step is unchanged
+(connector cannot edit workflow files). Runtime switched Node->Bun in v1
+(owner request, 2026-12-29); Bun 1.5.0 is latest in Termux index.
 
 Downloads .deb packages from packages.termux.dev, verifies SHA256 against the
 pins below (from the M0 spike, 2026-12-29), extracts them, renames the Node
-binary and its DT_NEEDED closure to libnode.so / liblh_*.so (libc++_shared.so
+binary and its DT_NEEDED closure to libbun.so / liblh_*.so (libc++_shared.so
 keeps its NDK name), patches DT_NEEDED/SONAME/RUNPATH=$ORIGIN with patchelf
 (single invocation per file, 16K page size), and writes:
 
@@ -27,20 +31,12 @@ BASE_URL = "https://packages.termux.dev/apt/termux-main/"
 
 # package -> (filename in pool, sha256 of .deb) — pinned 2026-12-29 spike.
 PACKAGES = {
-    "nodejs-lts": ("pool/main/n/nodejs-lts/nodejs-lts_24.24.0-1_aarch64.deb",
-                   "b7c171b8f490714933be33d522877fd933c49383e75646bb362019b2154a8678"),
+    "bun": ("pool/main/b/bun/bun_1.5.0_aarch64.deb",
+            "c26993bc7bd53be548cec7a26a86002c7aa74a775bc97d853dc295e4304569db"),
     "libc++": ("pool/main/libc/libc++/libc++_30_aarch64.deb",
                "53d0b84a7ba7459024257cb94d5b136fe13ef858567f65a8064b35950799f2ca"),
-    "openssl": ("pool/main/o/openssl/openssl_1:4.1.1_aarch64.deb",
-                "7fc9cc8ce4e8212cabb70d782dbfdebffab1a42a5f9aee15b706be19e51a5368"),
-    "c-ares": ("pool/main/c/c-ares/c-ares_1.34.9_aarch64.deb",
-               "623d84855e176f3f2a415d24c0e1d2f529356f4b5439bb3313e6d7ff0da4585c"),
     "libicu": ("pool/main/libi/libicu/libicu_79.1_aarch64.deb",
                "83c980a010e957738e3567127801d66a1b9bd7e404a4fda98788048ee57d606c"),
-    "libsqlite": ("pool/main/libs/libsqlite/libsqlite_3.55.0_aarch64.deb",
-                  "0c8374c392f60b43eb61437dae1b30d1a45807960a6b80f356a398b6b722ea3a"),
-    "zlib": ("pool/main/z/zlib/zlib_1.4_aarch64.deb",
-             "e3027565ae50bcd8ba5113c988b589754ae192c9cc3e6afbe3e4ed7c06b2598e"),
     "ca-certificates": ("pool/main/c/ca-certificates/ca-certificates_1:2026.12.03_all.deb",
                         "88f0589eed0543064cf74b3c327e5dfe17a83dd00081e285c778872fddce7540"),
 }
@@ -48,12 +44,7 @@ PACKAGES = {
 P = "data/data/com.termux/files/usr"
 # (package, path inside deb, staged name, original DT_NEEDED/SONAME name)
 ITEMS = [
-    ("nodejs-lts", f"{P}/bin/node", "libnode.so", None),
-    ("zlib", f"{P}/lib/libz.so.1.4", "liblh_z.so", "libz.so.1"),
-    ("c-ares", f"{P}/lib/libcares.so", "liblh_cares.so", "libcares.so"),
-    ("libsqlite", f"{P}/lib/libsqlite3.so.3.55.0", "liblh_sqlite3.so", "libsqlite3.so"),
-    ("openssl", f"{P}/lib/libcrypto.so.4", "liblh_crypto.so", "libcrypto.so.4"),
-    ("openssl", f"{P}/lib/libssl.so.4", "liblh_ssl.so", "libssl.so.4"),
+    ("bun", f"{P}/bin/bun", "libbun.so", None),
     ("libicu", f"{P}/lib/libicudata.so.79.1", "liblh_icudata.so", "libicudata.so.79"),
     ("libicu", f"{P}/lib/libicuuc.so.79.1", "liblh_icuuc.so", "libicuuc.so.79"),
     ("libicu", f"{P}/lib/libicui18n.so.79.1", "liblh_icui18n.so", "libicui18n.so.79"),
@@ -153,6 +144,9 @@ def main():
     os.makedirs(jni, exist_ok=True)
     os.makedirs(assets, exist_ok=True)
 
+    for stale in os.listdir(jni):
+        if stale.endswith(".so"):
+            os.remove(os.path.join(jni, stale))
     total = 0
     for pkg, member, staged, _orig in ITEMS:
         dst = os.path.join(jni, staged)
@@ -164,7 +158,7 @@ def main():
         for old, new in RENAME.items():
             if old in needed_libs(dst):
                 cmd += ["--replace-needed", old, new]
-        if staged != "libnode.so":
+        if staged != "libbun.so":
             cmd += ["--set-soname", staged]
         cmd += ["--set-rpath", "$ORIGIN", dst]
         subprocess.run(cmd, check=True, capture_output=True, text=True)
@@ -175,6 +169,11 @@ def main():
     extract_member(debs[CERT_SRC[0]], CERT_SRC[1], os.path.join(assets, "cert.pem"))
     print(f"cert.pem: {os.path.getsize(os.path.join(assets, 'cert.pem'))} bytes")
     print(f"TOTAL jniLibs {total} bytes ({total / 1048576:.1f} MiB), {len(ITEMS)} libs")
+    # Binary icon PNGs cannot be committed via the UTF-8 snapshot push;
+    # generate them from upstream build/icon.png before Gradle runs.
+    subprocess.run([sys.executable,
+                    os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen-icons.py"),
+                    "--repo-root", repo], check=True)
 
 
 if __name__ == "__main__":

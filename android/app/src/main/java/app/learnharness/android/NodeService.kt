@@ -18,13 +18,16 @@ import java.util.zip.ZipInputStream
 import kotlin.concurrent.thread
 
 /**
- * Foreground service that owns the embedded Node process (PRD A3).
- * Extracts the server bundle from assets, spawns nativeLibraryDir/libnode.so
+ * Foreground service that owns the embedded Bun process (PRD A3; runtime
+ * switched Node -> Bun 1.5.0 in v1 at owner request).
+ * Extracts the server bundle from assets, spawns nativeLibraryDir/libbun.so
  * running the Next standalone server.js, health-checks until HTTP responds.
+ * Class name kept from the spike to avoid manifest churn.
  */
 class NodeService : Service() {
 
     private var nodeProcess: Process? = null
+    @Volatile private var currentPort = 0
     @Volatile private var stopping = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -39,20 +42,60 @@ class NodeService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        AppLog.log("service onStartCommand action=${intent?.action} flags=$flags startId=$startId " +
+            "phase=${ServerState.phase} port=${ServerState.port} processAlive=${nodeProcess?.isAlive}")
         if (intent?.action == ACTION_STOP) {
+            // Explicit Exit (Termux-style): kill runtime, verify the port
+            // is actually freed, then stop the service for real.
             stopping = true
-            nodeProcess?.destroy()
+            AppLog.log("explicit exit requested; killing Bun and releasing port $currentPort")
+            killProcess("ACTION_STOP")
+            verifyPortReleased(currentPort)
+            ServerState.phase = ServerState.Phase.STARTING
+            ServerState.message = "Stopped"
+            ServerState.port = 0
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
+        // Reopening the app while the service is alive reuses the running
+        // server: onCreate/supervise only run once per service instance.
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Logged so the owner's log shows whether MIUI swiped/killed us
+        // between opens. START_STICKY + foreground: keep running.
+        AppLog.log("service onTaskRemoved (app task swiped away; server keeps running)")
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        AppLog.log("service onDestroy (system or stopSelf; killing Bun process)")
         stopping = true
-        nodeProcess?.destroy()
+        killProcess("onDestroy")
         super.onDestroy()
+    }
+
+    private fun killProcess(why: String) {
+        val proc = nodeProcess ?: run {
+            AppLog.log("killProcess($why): no process")
+            return
+        }
+        if (!proc.isAlive) {
+            AppLog.log("killProcess($why): already exited code=${runCatching { proc.exitValue() }.getOrNull()}")
+            return
+        }
+        proc.destroy()
+        val exited = runCatching {
+            proc.waitFor(KILL_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }.getOrDefault(false)
+        if (!exited && proc.isAlive) {
+            AppLog.log("killProcess($why): destroy timed out after ${KILL_TIMEOUT_MS}ms, destroyForcibly")
+            proc.destroyForcibly()
+            runCatching { proc.waitFor(KILL_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) }
+        }
+        AppLog.log("killProcess($why): exit code=${runCatching { proc.exitValue() }.getOrNull()}")
     }
 
     private fun supervise() {
@@ -63,7 +106,7 @@ class NodeService : Service() {
                 if (stopping) break
                 restarts++
                 if (restarts > MAX_RESTARTS) {
-                    fail("Node server exited repeatedly; see logs/node.log")
+                    fail("Bun server exited repeatedly; see log")
                     break
                 }
                 setPhase(ServerState.Phase.STARTING, "Server exited, restarting ($restarts)…")
@@ -81,18 +124,19 @@ class NodeService : Service() {
         val dataDir = File(filesDir, "data").apply { mkdirs() }
         val authFile = File(filesDir, "auth.json")
 
-        val port = freePort()
+        val port = stablePort()
+        currentPort = port
         val token = installToken()
         ServerState.port = port
         ServerState.token = token
 
-        val nodeBin = File(applicationInfo.nativeLibraryDir, "libnode.so")
-        check(nodeBin.exists()) { "libnode.so missing in ${applicationInfo.nativeLibraryDir}" }
+        val nodeBin = File(applicationInfo.nativeLibraryDir, "libbun.so")
+        check(nodeBin.exists()) { "libbun.so missing in ${applicationInfo.nativeLibraryDir}" }
         val serverJs = File(serverDir, "server.js")
         check(serverJs.exists()) { "server.js missing in $serverDir" }
 
-        setPhase(ServerState.Phase.STARTING, "Starting Node server on 127.0.0.1:$port…")
-        val pb = ProcessBuilder(nodeBin.absolutePath, serverJs.absolutePath)
+        setPhase(ServerState.Phase.STARTING, "Starting Bun server on 127.0.0.1:$port…")
+        val pb = ProcessBuilder(nodeBin.absolutePath, "run", serverJs.absolutePath)
         pb.directory(serverDir)
         pb.redirectErrorStream(true)
         // stdout+stderr streamed into AppLog (capped by AppLog rotation);
@@ -110,21 +154,22 @@ class NodeService : Service() {
         env["HOME"] = filesDir.absolutePath
         env["TMPDIR"] = cacheDir.absolutePath
         env["SHELL"] = "/system/bin/sh"
-        // Termux Node/OpenSSL have compiled-in prefix paths for CA roots that
+        // Termux builds have compiled-in prefix paths for CA roots that
         // don't exist in our sandbox; point them at the shipped bundle.
         val caFile = ensureCaBundle()
         if (caFile != null) {
             env["SSL_CERT_FILE"] = caFile.absolutePath
             env["NODE_EXTRA_CA_CERTS"] = caFile.absolutePath
+            env["BUN_CONFIG_CAFILE"] = caFile.absolutePath
         }
-        // So child processes (session-query, STT) can re-exec node if needed.
+        // So child processes can re-exec the runtime if needed.
         env["PATH"] = applicationInfo.nativeLibraryDir + ":/system/bin"
 
-        AppLog.log("spawn: ${nodeBin.absolutePath} ${serverJs.absolutePath} cwd=$serverDir " +
+        AppLog.log("spawn: ${nodeBin.absolutePath} run ${serverJs.absolutePath} cwd=$serverDir " +
             "env LH_DATA_DIR=$dataDir LH_AUTH_FILE=$authFile HOSTNAME=127.0.0.1 PORT=$port token=<redacted>")
         nodeProcess = pb.start()
-        AppLog.log("node spawned port=$port bin=${nodeBin.absolutePath} serverJs=${serverJs.absolutePath}")
-        AppLog.mark("node spawned")
+        AppLog.log("bun spawned port=$port bin=${nodeBin.absolutePath} serverJs=${serverJs.absolutePath}")
+        AppLog.mark("bun spawned")
         streamNodeOutput(nodeProcess)
 
         // Health check until HTTP responds or process dies.
@@ -132,18 +177,20 @@ class NodeService : Service() {
         var attempt = 0
         while (!stopping && System.currentTimeMillis() < deadline) {
             if (nodeProcess?.isAlive != true) {
-                AppLog.log("node process died during health check after $attempt attempts")
+                AppLog.log("bun process died during health check after $attempt attempts")
                 break
             }
             attempt++
             val code = httpStatus(port)
-            if (attempt == 1 || attempt % 10 == 0 || code in 200..499) {
+            if (attempt <= 20 || attempt % 10 == 0 || code in 200..499) {
                 AppLog.log("health attempt $attempt -> HTTP $code")
             }
             if (code in 200..499) {
                 AppLog.mark("first HTTP $code")
                 setPhase(ServerState.Phase.READY, "Ready on 127.0.0.1:$port")
-                updateNotification("LearnHarness server running")
+                logRss("at READY")
+                startRssSampler()
+                updateNotification("LearnHarness server running on 127.0.0.1:$port")
                 break
             }
             Thread.sleep(500)
@@ -153,6 +200,52 @@ class NodeService : Service() {
         }
         nodeProcess?.waitFor()
         if (!stopping) setPhase(ServerState.Phase.STARTING, "Server process exited")
+    }
+
+    /** Sample Bun RSS from /proc so the owner's log carries real on-device
+     *  RAM (vs the Node M0 baseline). Process.pid() is Java 9+; Android's
+     *  Process has no public pid accessor pre-API 31 via reflection-free API,
+     *  so find our child by scanning /proc for the libbun.so cmdline. */
+    @Volatile private var rssSamplerStarted = false
+    private fun startRssSampler() {
+        if (rssSamplerStarted) return
+        rssSamplerStarted = true
+        thread(name = "lh-rss-sampler", isDaemon = true) {
+            while (!stopping) {
+                Thread.sleep(60_000)
+                if (!stopping && nodeProcess?.isAlive == true) logRss("periodic 60s")
+            }
+        }
+    }
+
+    private fun bunPid(): Int? {
+        val procDir = File("/proc")
+        val entries = procDir.listFiles() ?: return null
+        for (entry in entries) {
+            val pid = entry.name.toIntOrNull() ?: continue
+            try {
+                val cmdline = File(entry, "cmdline").readBytes()
+                    .toString(Charsets.UTF_8).replace('\u0000', ' ')
+                if (cmdline.contains("libbun.so")) return pid
+            } catch (_: Exception) { }
+        }
+        return null
+    }
+
+    private fun logRss(when_: String) {
+        val pid = bunPid()
+        if (pid == null) {
+            AppLog.log("RSS $when_: bun pid not found in /proc")
+            return
+        }
+        try {
+            val status = File("/proc/$pid/status").readLines()
+            val rss = status.firstOrNull { it.startsWith("VmRSS:") }?.trim()
+            val hwm = status.firstOrNull { it.startsWith("VmHWM:") }?.trim()
+            AppLog.log("RSS $when_: pid=$pid $rss $hwm")
+        } catch (e: Exception) {
+            AppLog.log("RSS $when_: read failed ${e.message}")
+        }
     }
 
     private fun ensureBundleExtracted(): File {
@@ -227,12 +320,58 @@ class NodeService : Service() {
         return token
     }
 
-    private fun freePort(): Int = ServerSocket(0).use { it.localPort }
+    /**
+     * Stable fixed port (Termux-style lifecycle, owner spec): the WebView
+     * origin 127.0.0.1:PORT — and therefore localStorage/cookies/UI state —
+     * must survive restarts. Random port per start (spike) reset origin
+     * state every cold start. Prefer 43117; if taken by something else,
+     * walk up a few ports, then random; log why. Reopening while this
+     * service is alive never reaches here (supervise runs once), so a taken
+     * port at spawn time is never our own live server.
+     */
+    private fun stablePort(): Int {
+        for (candidate in DEFAULT_PORT..DEFAULT_PORT + 10) {
+            try {
+                ServerSocket(candidate).use { }
+                if (candidate != DEFAULT_PORT) {
+                    AppLog.log("stable port $DEFAULT_PORT taken; using $candidate")
+                } else {
+                    AppLog.log("stable port $candidate")
+                }
+                return candidate
+            } catch (e: Exception) {
+                AppLog.log("port $candidate unavailable: ${e.message}")
+            }
+        }
+        val fallback = ServerSocket(0).use { it.localPort }
+        AppLog.log("stable port range exhausted; random fallback $fallback (origin state will reset)")
+        return fallback
+    }
 
+    private fun verifyPortReleased(port: Int) {
+        if (port <= 0) return
+        repeat(10) { i ->
+            try {
+                ServerSocket(port).use { }
+                AppLog.log("port $port released (verified bindable after exit, try ${i + 1})")
+                return
+            } catch (e: Exception) {
+                Thread.sleep(300)
+            }
+        }
+        AppLog.log("WARNING port $port still bound 3s after exit kill")
+    }
+        if (chosen == wanted) AppLog.log("stable port $chosen")
+        return chosen
+    }
+
+    // Cheap API route, not "/": first homepage render compiles the route
+    // (35.8s on owner's Helio G85 in M0) and must not gate READY. The
+    // WebView splash stays until the page itself finishes loading.
     private fun httpStatus(port: Int): Int = try {
-        val conn = URL("http://127.0.0.1:$port/").openConnection() as HttpURLConnection
-        conn.connectTimeout = 1000
-        conn.readTimeout = 2000
+        val conn = URL("http://127.0.0.1:$port/api/settings").openConnection() as HttpURLConnection
+        conn.connectTimeout = 500
+        conn.readTimeout = 1000
         conn.requestMethod = "GET"
         val code = conn.responseCode
         conn.disconnect()
@@ -246,12 +385,12 @@ class NodeService : Service() {
         thread(name = "lh-node-output", isDaemon = true) {
             try {
                 process.inputStream.bufferedReader().forEachLine { line ->
-                    AppLog.log("node: ${line.take(500)}")
+                    AppLog.log("bun: ${line.take(500)}")
                 }
             } catch (e: Exception) {
-                AppLog.log("node output stream ended: ${e.message}")
+                AppLog.log("bun output stream ended: ${e.message}")
             }
-            AppLog.log("node process output closed (exit=${try { process.exitValue() } catch (_: Exception) { "?" }})")
+            AppLog.log("bun process output closed (exit=${try { process.exitValue() } catch (_: Exception) { "?" }})")
         }
     }
 
@@ -273,14 +412,23 @@ class NodeService : Service() {
         )
         val openIntent = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val exitIntent = PendingIntent.getActivity(
+            this, 1,
+            Intent(this, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_EXIT, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("LearnHarness")
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(openIntent)
             .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Open", openIntent).build())
+            .addAction(Notification.Action.Builder(null, "Exit", exitIntent).build())
             .build()
     }
 
@@ -295,5 +443,7 @@ class NodeService : Service() {
         private const val MAX_RESTARTS = 5
         private const val BOOT_TIMEOUT_MS = 120_000L
         const val ACTION_STOP = "app.learnharness.android.STOP_SERVER"
+        private const val DEFAULT_PORT = 43117
+        private const val KILL_TIMEOUT_MS = 3000L
     }
 }

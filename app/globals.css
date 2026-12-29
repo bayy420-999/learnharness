@@ -1484,3 +1484,320 @@ header.lh-wco-gutter div:has(> [data-testid="recording-sign"]) {
 	.lh-source-highlight,
 	.lh-focus-flash { animation-timing-function: step-end; }
 }
+
+/* ============================================================
+ * Mobile layout (Android fork, first pass) — everything below is
+ * inside ONE max-width breakpoint, so desktop/tablet rendering
+ * above 768px is byte-for-byte the upstream layout and no env
+ * gate is needed. 768px (not the 928px sidebar autoclose, which
+ * is Electron-only) keeps small tablets on the desktop layout
+ * while every phone in portrait (360–412dp) gets the drawer /
+ * overlay geometry. The rules are unlayered author CSS like the
+ * rest of this file, so they win over Tailwind's layered
+ * utilities without !important except where an inline style
+ * (the right panel's --lh-panel-width) must be overridden.
+ * ============================================================ */
+@media (max-width: 768px) {
+	/* No horizontal overflow, ever: clip (not hidden) so no new
+	   scroll container breaks sticky/absolute descendants. */
+	html,
+	body {
+		max-width: 100dvw;
+		overflow-x: clip;
+		overscroll-behavior: none;
+		-webkit-text-size-adjust: 100%;
+		-webkit-tap-highlight-color: transparent;
+	}
+
+	/* --- Left sidebar: inline column -> overlay drawer ----------
+	   The aside keeps its open/closed state machine (w-72/w-0 +
+	   aria-hidden); CSS only re-homes it. Closed = translated
+	   off-canvas and visibility:hidden (also drops it from the
+	   tab order, which the desktop w-0 clip never did). Open =
+	   min(18rem, 85dvw) over a scrim painted with a 100vmax
+	   box-shadow — visual only, so main/side are pointer-blocked
+	   while it is open; dismissal is the close button, a scrim
+	   tap, swipe-left, or navigation (SidebarProvider). */
+	[data-lh-panel="sidebar"] {
+		position: fixed;
+		inset-block: 0;
+		inset-inline-start: 0;
+		z-index: 45;
+		width: min(18rem, 85dvw);
+		transform: translateX(-105%);
+		visibility: hidden;
+		transition: transform 200ms ease, visibility 0s linear 200ms;
+	}
+	[data-lh-panel="sidebar"][aria-hidden="false"] {
+		transform: none;
+		visibility: visible;
+		transition: transform 200ms ease;
+		box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.55), 1rem 0 2rem rgb(0 0 0 / 0.35);
+	}
+	/* The inner column is a fixed w-72; follow the drawer width. */
+	[data-lh-panel="sidebar"] > div:first-child {
+		width: 100%;
+	}
+	body:has([data-lh-panel="sidebar"][aria-hidden="false"]) :is([data-lh-panel="main"], [data-lh-panel="side"]) {
+		pointer-events: none;
+	}
+	/* Drawer touch targets + the actions grid may grow taller
+	   before it scrolls (48px rows no longer fit its desktop cap). */
+	[data-lh-panel="sidebar"] :is(button, [role="button"]) {
+		min-height: 3rem;
+	}
+	[data-testid="sidebar-actions"] {
+		max-height: 40dvh;
+	}
+	[data-testid="session-list"] button {
+		min-height: 3rem;
+	}
+	[data-testid="session-search"] {
+		min-height: 3rem;
+		font-size: 1rem; /* <16px inputs trigger focus zoom */
+	}
+	[aria-label="Add folder"] {
+		min-width: 3rem;
+	}
+
+	/* --- Right panel: squeezed column -> full-screen overlay ----
+	   --lh-panel-width is set inline by right-panel.tsx, hence
+	   the one !important. The existing [hidden] width:0 rule and
+	   the 200ms width motion keep working: the panel now slides
+	   in from the right edge at full viewport width, and its
+	   inner column (calc(var(--lh-panel-width) - 1px)) follows. */
+	.lh-right-panel {
+		position: fixed;
+		inset: 0;
+		z-index: 40;
+		--lh-panel-width: 100dvw !important;
+		max-width: 100dvw;
+	}
+	/* No drag-resize on a full-screen overlay. */
+	.lh-right-panel > [role="separator"] {
+		display: none;
+	}
+	[data-right-panel-reveal]:not([hidden]) {
+		min-width: 3rem;
+		min-height: 3rem;
+	}
+
+	/* --- Headers -------------------------------------------------
+	   48px targets in the top bar / home header; the session
+	   title steps down from text-3xl so title + chips + reveal
+	   share 360px (the companion-reveal rail already scrolls
+	   horizontally when it still cannot fit). */
+	header :is(button, a) {
+		min-height: 3rem;
+	}
+	header .font-title {
+		font-size: 1.375rem;
+	}
+	/* Sidebar toggle + its spacer: 36px slot -> 48px, only in
+	   the closed state that actually shows the button. */
+	span.sidebar-motion.w-9,
+	span.sidebar-motion:has(> button[aria-hidden="false"]) {
+		width: 3rem;
+		height: 3rem;
+	}
+	button[aria-label="Open sidebar"],
+	button[aria-label="Close sidebar"] {
+		min-width: 3rem;
+		min-height: 3rem;
+	}
+	[data-testid="graph-folder-filter-slot"] button {
+		min-height: 3rem;
+	}
+	[data-testid="graph-folder-filter-name"] {
+		max-width: 6rem;
+	}
+
+	/* --- Knowledge-graph chrome ----------------------------------
+	   Search / Chains / Extract / gear cannot share one 360px
+	   row (the owner rejected wrapping on desktop; on a phone
+	   the alternative is an unusable sliver of search box).
+	   Wrap right-aligned, search keeps a usable basis. */
+	[data-graph-right-chrome] {
+		max-width: calc(100dvw - 4.5rem);
+	}
+	[data-graph-right-chrome] > div:first-child {
+		flex-wrap: wrap;
+		justify-content: flex-end;
+	}
+	[data-graph-right-chrome] > div:first-child > div:has(input[aria-label="Search nodes"]) {
+		flex: 1 1 12rem;
+	}
+	[data-graph-right-chrome] :is(button, input) {
+		min-height: 3rem;
+	}
+	[data-graph-right-chrome] input {
+		font-size: 1rem;
+	}
+	/* Canvas touch-pan/pinch: d3-zoom owns the gestures; CSS
+	   must not let the browser claim them for scrolling. The
+	   canvas already carries touch-none — pin it here so a
+	   utility rename cannot silently break phone panning. */
+	[data-page-main-body] canvas {
+		touch-action: none;
+	}
+
+	/* --- Composer + TEACH/PRACTICE --------------------------------
+	   The stats-bar container queries already stack the toolbar
+	   at phone widths; give every control in it a 48px target
+	   and let the mode switch span the row it wraps onto. */
+	.lh-composer-toolbar :is(button, [role="button"]) {
+		min-height: 3rem;
+	}
+	.lh-composer-leading:has([data-testid="home-mode-switch"]),
+	.lh-composer-leading:has([data-testid="home-mode-switch"]) > div {
+		width: 100%;
+	}
+	[data-testid="home-mode-switch"] {
+		width: 100%;
+	}
+	[data-testid="home-mode-switch"] button {
+		flex: 1;
+		justify-content: center;
+		min-height: 3rem;
+	}
+	/* Question/practice dock options are tap targets too. */
+	[data-dock-viewport] button {
+		min-height: 3rem;
+	}
+	/* Safe-area: env() is 0 until the shell opts into
+	   viewport-fit=cover (app/layout.tsx now does); the stats
+	   row is the dock's bottom edge on home and chat alike. */
+	.lh-composer-toolbar {
+		padding-bottom: env(safe-area-inset-bottom, 0px);
+	}
+
+	/* --- Menus, dialogs, floating windows -------------------------
+	   Fixed-width popovers (w-52 … w-[22rem]) and dialogs
+	   (settings w-[920px]) are capped to the viewport; menu
+	   rows get 48px targets. */
+	:is([role="menu"], [data-lh-menu-options]) {
+		max-width: calc(100dvw - 1rem);
+	}
+	:is([role="menu"] [role="menuitem"], [data-lh-menu-options] button) {
+		min-height: 3rem;
+	}
+	[role="dialog"] {
+		max-width: calc(100dvw - 1rem);
+		max-height: calc(100dvh - 1rem);
+	}
+	[data-lh-floating-window] {
+		max-width: calc(100dvw - 1rem);
+		max-height: calc(100dvh - 1rem);
+	}
+	/* Settings: the 192px nav rail + content column cannot share
+	   360px — nav becomes a horizontal scroll strip on top. */
+	[data-testid="settings-dialog"] {
+		width: calc(100dvw - 1rem);
+		height: calc(100dvh - 1rem);
+		max-height: calc(100dvh - 1rem);
+	}
+	[data-testid="settings-dialog"] > div:has(> [data-testid="settings-nav"]) {
+		flex-direction: column;
+	}
+	[data-testid="settings-nav"] {
+		width: auto;
+		flex-direction: row;
+		overflow-x: auto;
+		overflow-y: hidden;
+		border-right: 0;
+		border-bottom: 1px solid var(--border);
+	}
+	[data-testid="settings-nav"] button {
+		min-height: 3rem;
+		white-space: nowrap;
+	}
+
+	/* --- Native-mobile pass (owner direction) ---------------------
+	   48dp targets above; below: compact top bar, segmented
+	   TEACH/PRACTICE, touch feedback instead of hover, and
+	   safe-area insets on every edge the shell can report. */
+	/* Compact top app bar: tighter rhythm, and the non-actionable
+	   session-kind tag yields its width to title + key actions
+	   (Plan / Structure / reveal stay; no overflow menu exists
+	   upstream to move them into — see report gaps). */
+	header.lh-wco-gutter {
+		gap: 0.5rem;
+		padding-inline: max(0.75rem, env(safe-area-inset-left, 0px)) max(0.75rem, env(safe-area-inset-right, 0px));
+		height: calc(3.75rem + env(safe-area-inset-top, 0px));
+		padding-top: env(safe-area-inset-top, 0px);
+	}
+	[data-lh-panel="main"] > header:not(.lh-wco-gutter) {
+		padding-top: calc(0.5rem + env(safe-area-inset-top, 0px));
+	}
+	[data-lh-sidebar-top] {
+		padding-top: calc(0.75rem + env(safe-area-inset-top, 0px));
+	}
+	[data-testid="session-kind-tag"] {
+		display: none;
+	}
+	[aria-label="Hide right panel"] {
+		min-width: 3rem;
+	}
+	[data-graph-right-chrome] button {
+		min-width: 3rem;
+	}
+	/* TEACH/PRACTICE as a proper segmented control: full-width
+	   pill track in thumb reach directly above the composer,
+	   equal segments, selected segment already bg-accent. */
+	[data-testid="home-mode-switch"] {
+		gap: 0.25rem;
+		padding: 0.25rem;
+		border-radius: 999px;
+	}
+	[data-testid="home-mode-switch"] button {
+		border-radius: 999px;
+		font-size: 0.75rem;
+	}
+	/* Bottom-anchored composer: side safe-areas join the bottom
+	   inset on the toolbar; transcript alignment (the compact
+	   action rail width) is the floor, never reduced. */
+	.lh-chat-dock {
+		padding-inline: max(var(--lh-compact-action-width, 1.75rem), env(safe-area-inset-left, 0px)) max(var(--lh-compact-action-width, 1.75rem), env(safe-area-inset-right, 0px));
+	}
+	div.px-4:has(> [data-attachment-composer]) {
+		padding-inline: max(1rem, env(safe-area-inset-left, 0px)) max(1rem, env(safe-area-inset-right, 0px));
+	}
+	/* No hover on touch: press feedback via :active, and the
+	   hover-revealed controls (markdown copy/expand, right-panel
+	   tab close) are simply visible. Long-press already reaches
+	   the context menus: session rows and the graph canvas both
+	   listen for contextmenu, which Android synthesizes from a
+	   long press — suppress the callout so it cannot fight them. */
+	:is(button, [role="button"], a):active:not([type="submit"]):not([aria-pressed="true"]) {
+		background-color: var(--accent);
+	}
+	:is(button[aria-label^="Copy"], button[aria-label="Expand diagram"]) {
+		opacity: 1;
+		min-width: 2.5rem;
+		min-height: 2.5rem;
+	}
+	[data-right-panel-tab-close] {
+		opacity: 1;
+		pointer-events: auto;
+	}
+	:is([data-lh-panel="sidebar"] button, [data-page-main-body] canvas) {
+		-webkit-touch-callout: none;
+	}
+	/* Drawer edge affordance: a quiet grab pill on the left edge
+	   while the drawer is closed (the swipe itself is wired in
+	   SidebarProvider — CSS cannot hear gestures). */
+	body:has([data-lh-panel="sidebar"][aria-hidden="true"])::before {
+		content: "";
+		position: fixed;
+		left: env(safe-area-inset-left, 0px);
+		top: 50%;
+		z-index: 44;
+		width: 0.25rem;
+		height: 4rem;
+		transform: translateY(-50%);
+		border-radius: 0 999px 999px 0;
+		background: var(--border);
+		opacity: 0.7;
+		pointer-events: none;
+	}
+}
