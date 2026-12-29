@@ -1,0 +1,158 @@
+package app.learnharness.android
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.content.Intent as ShareIntent
+import android.net.Uri
+import android.view.ViewGroup
+import android.webkit.ConsoleMessage
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.widget.Button
+import androidx.core.content.FileProvider
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.core.content.ContextCompat
+
+/**
+ * Spike shell: start NodeService, show real server state, load WebView
+ * to the on-device server once it answers HTTP. No mock UI.
+ */
+class MainActivity : Activity() {
+
+    private lateinit var webView: WebView
+    private lateinit var statusView: TextView
+    private val handler = Handler(Looper.getMainLooper())
+    private var loadedPort = 0
+
+    private val poll = object : Runnable {
+        override fun run() {
+            val phase = ServerState.phase
+            val port = ServerState.port
+            when {
+                phase == ServerState.Phase.READY && port > 0 && loadedPort != port -> {
+                    loadedPort = port
+                    statusView.visibility = View.GONE
+                    webView.visibility = View.VISIBLE
+                    webView.loadUrl(
+                        "http://127.0.0.1:$port/",
+                        mapOf("X-LH-Android-Token" to ServerState.token)
+                    )
+                }
+                phase == ServerState.Phase.ERROR -> {
+                    statusView.text = "LearnHarness server error\n\n${ServerState.message}\n\n" +
+                        "Log: files/logs/node.log (app-private storage)"
+                }
+                loadedPort == 0 -> {
+                    statusView.text = "LearnHarness\n\n${ServerState.message.ifEmpty { "Starting…" }}"
+                }
+            }
+            handler.postDelayed(this, 500)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        AppLog.init(this)
+        AppLog.mark("activity onCreate (tap)")
+        AppLog.log("MainActivity onCreate")
+
+        val root = FrameLayout(this)
+        statusView = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(18, 18, 20))
+            textSize = 16f
+            setPadding(48, 48, 48, 48)
+            text = "LearnHarness\n\nStarting…"
+        }
+        webView = WebView(this).apply {
+            visibility = View.GONE
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.databaseEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            settings.cacheMode = WebSettings.LOAD_DEFAULT
+            webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                    AppLog.log("webview page started: $url")
+                }
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    AppLog.log("webview page finished: $url")
+                    AppLog.mark("page load finished")
+                }
+                override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                    AppLog.log("webview error url=${request?.url} code=${error?.errorCode} desc=${error?.description}")
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(message: ConsoleMessage?): Boolean {
+                    AppLog.log("webview console [${message?.messageLevel()}] ${message?.message()?.take(500)} (${message?.sourceId()}:${message?.lineNumber()})")
+                    return true
+                }
+            }
+        }
+        root.addView(webView, FrameLayout.LayoutParams(-1, -1))
+        root.addView(statusView, FrameLayout.LayoutParams(-1, -1))
+        // Persistent small "Share logs" affordance (visible over splash and WebView).
+        val shareButton = Button(this).apply {
+            text = "Share logs"
+            textSize = 12f
+            alpha = 0.85f
+            setOnClickListener { shareLogs() }
+        }
+        val btnParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.END
+            setMargins(0, 0, 24, 24)
+        }
+        root.addView(shareButton, btnParams)
+        setContentView(root)
+
+        ContextCompat.startForegroundService(this, Intent(this, NodeService::class.java))
+        handler.post(poll)
+    }
+
+    private fun shareLogs() {
+        val file = AppLog.file()
+        AppLog.log("share logs requested file=${file?.absolutePath} size=${file?.length()}")
+        if (file == null || !file.exists()) return
+        val uri: Uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+        val intent = ShareIntent(ShareIntent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(ShareIntent.EXTRA_STREAM, uri)
+            putExtra(ShareIntent.EXTRA_SUBJECT, "LearnHarness spike log")
+            addFlags(ShareIntent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(ShareIntent.createChooser(intent, "Share LearnHarness log"))
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(poll)
+        super.onDestroy()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (webView.visibility == View.VISIBLE && webView.canGoBack()) {
+            webView.goBack()
+        } else {
+            @Suppress("DEPRECATION")
+            super.onBackPressed()
+        }
+    }
+}
