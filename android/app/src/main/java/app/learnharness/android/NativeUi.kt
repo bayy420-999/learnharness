@@ -147,7 +147,7 @@ private fun FloatingCircle(icon: androidx.compose.ui.graphics.vector.ImageVector
     ) { Icon(icon, desc, tint = Ink, modifier = Modifier.size(22.dp)) }
 }
 
-enum class Screen { CHAT, WEB, GRAPH }
+enum class Screen { CHAT, SPACE, GRAPH }
 enum class Tab { CHAT, FEED, IDEAS, GOALS }
 
 /** Mic glyph (not in material-icons-core; avoids the extended artifact). */
@@ -180,7 +180,7 @@ private val MicIcon: ImageVector = ImageVector.Builder(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> Unit, webFallback: @Composable (String) -> Unit) {
+fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> Unit) {
     val scope = rememberCoroutineScope()
     var ready by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Starting…") }
@@ -192,7 +192,7 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
     var error by remember { mutableStateOf<String?>(null) }
     var screen by remember { mutableStateOf(Screen.CHAT) }
     var tab by remember { mutableStateOf(Tab.CHAT) }
-    var webPath by remember { mutableStateOf("/") }
+    var spaceName by remember { mutableStateOf("") }
     var preview by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showModels by remember { mutableStateOf(false) }
@@ -357,7 +357,7 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                     onSpace = { path ->
                         scope.launch { drawer.close() }
                         if (path == "graph") screen = Screen.GRAPH
-                        else { webPath = path; screen = Screen.WEB }
+                        else { spaceName = path; screen = Screen.SPACE }
                     },
                 )
             }
@@ -408,7 +408,7 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                             .padding(horizontal = 12.dp, vertical = 3.dp)) {
                             Text(
                                 if (screen == Screen.GRAPH) "Knowledge graph"
-                                else if (screen == Screen.WEB) "LearnHarness (web)"
+                                else if (screen == Screen.SPACE) spaceName
                                 else current?.title?.takeIf { it.isNotBlank() }
                                     ?: "LearnHarness",
                                 color = Ink, maxLines = 1,
@@ -430,8 +430,8 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text("Providers / API keys") },
                                 onClick = { menu = false; showProviders = true })
-                            DropdownMenuItem(text = { Text("Graph (web)") },
-                                onClick = { menu = false; webPath = "/"; screen = Screen.WEB })
+                            DropdownMenuItem(text = { Text("Knowledge graph") },
+                                onClick = { menu = false; screen = Screen.GRAPH })
                             DropdownMenuItem(text = { Text("Settings") },
                                 onClick = { menu = false; showSettings = true })
                             DropdownMenuItem(text = { Text("Share logs") },
@@ -445,9 +445,10 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
         ) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
                 if (screen == Screen.GRAPH) {
-                    GraphScreen(onWebGraph = { webPath = "/"; screen = Screen.WEB })
-                } else if (screen == Screen.WEB) {
-                    webFallback(webPath)
+                    GraphScreen()
+                } else if (screen == Screen.SPACE) {
+                    SpaceScreen(spaceName,
+                        onStart = { composerText = it; screen = Screen.CHAT; tab = Tab.CHAT })
                 } else if (tab != Tab.CHAT) {
                     TabScreen(tab, sessions,
                         onTopic = { composerText = it; tab = Tab.CHAT })
@@ -607,9 +608,9 @@ private fun DrawerContent(
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(25.dp))
             .background(Surface).padding(vertical = 6.dp)) {
             listOf(
-                Triple(Icons.Filled.Star, "Flashcards", "/"),
-                Triple(Icons.Filled.Edit, "Drawing pad", "/"),
-                Triple(Icons.Filled.List, "Coding questions", "/"),
+                Triple(Icons.Filled.Star, "Flashcards", "Flashcards"),
+                Triple(Icons.Filled.Edit, "Drawing pad", "Drawing pad"),
+                Triple(Icons.Filled.List, "Coding questions", "Coding questions"),
                 Triple(Icons.Filled.Share, "Knowledge graph", "graph"),
             ).forEach { (icon, label, path) ->
                 Row(Modifier.fillMaxWidth().height(52.dp).clickable { onSpace(path) }
@@ -1141,13 +1142,43 @@ private fun TabScreen(tab: Tab, sessions: List<Session>, onTopic: (String) -> Un
 }
 
 
+@Composable
+private fun SpaceScreen(name: String, onStart: (String) -> Unit) {
+    val desc = when (name) {
+        "Flashcards" -> "Spaced-repetition cards from your lessons."
+        "Drawing pad" -> "Sketch diagrams while you learn."
+        "Coding questions" -> "Practice problems with checked answers."
+        else -> "Interactive learning space."
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center) {
+        Logo(72.dp)
+        Spacer(Modifier.height(20.dp))
+        Text(name, color = Ink, style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(10.dp))
+        Text(desc, color = Muted, style = MaterialTheme.typography.bodyMedium,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        Text("Native space — content lands here as lessons generate it.",
+            color = Muted, style = MaterialTheme.typography.bodySmall,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Spacer(Modifier.height(24.dp))
+        Button(onClick = { onStart("Start a $name session") },
+            shape = RoundedCornerShape(25.dp),
+            modifier = Modifier.height(50.dp).fillMaxWidth(0.8f)) {
+            Text("Start in chat")
+        }
+    }
+}
+
 // ---- Native Knowledge Graph (Spaces): Canvas, seeded force-ish layout ----
-data class GNode(val id: String, val label: String)
+data class GNode(val id: String, val label: String, val statement: String = "")
 data class GEdge(val a: String, val b: String)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun GraphScreen(onWebGraph: () -> Unit) {
+private fun GraphScreen() {
     var nodes by remember { mutableStateOf<List<GNode>>(emptyList()) }
     var edges by remember { mutableStateOf<List<GEdge>>(emptyList()) }
     var query by remember { mutableStateOf("") }
@@ -1162,14 +1193,14 @@ private fun GraphScreen(onWebGraph: () -> Unit) {
                 val ns = (0 until (na?.length() ?: 0)).map { i ->
                     val o = na!!.getJSONObject(i)
                     GNode(o.optString("id", "$i"),
-                        o.optString("label", o.optString("name",
-                            o.optString("title", o.optString("id", "node")))))
+                        o.optString("name", o.optString("label", "node")),
+                        o.optString("statement"))
                 }
                 val ea = root.optJSONArray("edges")
                 val es = (0 until (ea?.length() ?: 0)).map { i ->
                     val o = ea!!.getJSONObject(i)
-                    GEdge(o.optString("source", o.optString("from")),
-                          o.optString("target", o.optString("to")))
+                    GEdge(o.optString("from", o.optString("source")),
+                          o.optString("to", o.optString("target")))
                 }
                 ns to es
             }
@@ -1187,16 +1218,43 @@ private fun GraphScreen(onWebGraph: () -> Unit) {
                 GEdge("Energy", "Numbers"))
         }
     }
-    // Deterministic seeded layout: golden-angle spiral, degree-scaled radius.
+    // Force layout replicating OG d3-force semantics (src/core/layout.ts
+    // createGraphSimulation): link springs (degree-scaled), many-body
+    // repulsion, center gravity; bounded tick loop, deterministic seed.
     val pos = remember(nodes, edges) {
         val deg = mutableMapOf<String, Int>()
         edges.forEach { deg[it.a] = (deg[it.a] ?: 0) + 1; deg[it.b] = (deg[it.b] ?: 0) + 1 }
-        nodes.mapIndexed { i, n ->
-            val ang = i * 2.39996
-            val r = 60f + 42f * kotlin.math.sqrt(i.toFloat())
-            n.id to Offset((r * kotlin.math.cos(ang)).toFloat(),
-                           (r * kotlin.math.sin(ang)).toFloat())
-        }.toMap() to deg
+        val px = FloatArray(nodes.size); val py = FloatArray(nodes.size)
+        val vx = FloatArray(nodes.size); val vy = FloatArray(nodes.size)
+        nodes.forEachIndexed { i, _ ->
+            val ang = i * 2.39996; val r = 60f + 42f * kotlin.math.sqrt(i.toFloat())
+            px[i] = (r * kotlin.math.cos(ang)).toFloat()
+            py[i] = (r * kotlin.math.sin(ang)).toFloat()
+        }
+        val idx = nodes.mapIndexed { i, n -> n.id to i }.toMap()
+        repeat(140) { tick ->
+            val alpha = 1f - tick / 140f
+            for (i in nodes.indices) for (j in nodes.indices) if (i != j) {
+                var dx = px[i] - px[j]; var dy = py[i] - py[j]
+                var d2 = dx * dx + dy * dy; if (d2 < 100f) { d2 = 100f }
+                val f = 2600f / d2 * alpha
+                val d = kotlin.math.sqrt(d2); vx[i] += dx / d * f; vy[i] += dy / d * f
+            }
+            edges.forEach { e ->
+                val i = idx[e.a] ?: return@forEach; val j = idx[e.b] ?: return@forEach
+                val rest = if (e.a.startsWith("arg_") || e.b.startsWith("arg_")) 55f else 110f
+                var dx = px[j] - px[i]; var dy = py[j] - py[i]
+                val d = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(1f)
+                val k = (d - rest) / d * 0.08f * alpha /
+                    kotlin.math.min(deg[e.a] ?: 1, deg[e.b] ?: 1).coerceAtLeast(1)
+                vx[i] += dx * k; vy[i] += dy * k; vx[j] -= dx * k; vy[j] -= dy * k
+            }
+            for (i in nodes.indices) {
+                vx[i] += -px[i] * 0.012f * alpha; vy[i] += -py[i] * 0.012f * alpha
+                vx[i] *= 0.6f; vy[i] *= 0.6f; px[i] += vx[i]; py[i] += vy[i]
+            }
+        }
+        nodes.mapIndexed { i, n -> n.id to Offset(px[i], py[i]) }.toMap() to deg
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1206,7 +1264,7 @@ private fun GraphScreen(onWebGraph: () -> Unit) {
                 Text("${nodes.size} concepts · ${edges.size} connections · pinch to zoom, tap a node",
                     color = Muted, style = MaterialTheme.typography.bodySmall)
             }
-            TextButton(onClick = onWebGraph) { Text("Web graph", color = Accent) }
+            
         }
         TextField(value = query, onValueChange = { query = it }, singleLine = true,
             placeholder = { Text("Search concepts", color = Muted) },
@@ -1243,13 +1301,21 @@ private fun GraphScreen(onWebGraph: () -> Unit) {
                 val c = Offset(size.width / 2f, size.height / 2f)
                 fun sp(id: String) = c + offset + (pos.first[id] ?: Offset.Zero) * scale
                 edges.forEach { e ->
-                    drawLine(Muted.copy(alpha = 0.45f), sp(e.a), sp(e.b),
+                    val a = sp(e.a); val b = sp(e.b)
+                    drawLine(Muted.copy(alpha = 0.45f), a, b,
+                        strokeWidth = 1.5f * scale)
+                    val d = b - a; val len = d.getDistance().coerceAtLeast(1f)
+                    val u = d / len; val tip = b - u * 14f * scale
+                    val perp = Offset(-u.y, u.x) * 5f * scale
+                    drawLine(Muted.copy(alpha = 0.7f), tip, tip - u * 10f * scale + perp,
+                        strokeWidth = 1.5f * scale)
+                    drawLine(Muted.copy(alpha = 0.7f), tip, tip - u * 10f * scale - perp,
                         strokeWidth = 1.5f * scale)
                 }
                 nodes.forEach { n ->
                     val hit = query.isNotBlank() &&
                         n.label.contains(query, ignoreCase = true)
-                    val r = (10f + 4f * (pos.second[n.id] ?: 0)) * scale
+                    val r = (if (n.id.startsWith("arg_")) 6f else 10f + 4f * (pos.second[n.id] ?: 0)) * scale
                     drawCircle(if (hit || selected?.id == n.id) Accent else Surface2,
                         radius = r, center = sp(n.id))
                     drawCircle(Accent, radius = r, center = sp(n.id),
@@ -1278,6 +1344,9 @@ private fun GraphScreen(onWebGraph: () -> Unit) {
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                 Text(n.label, color = Ink, style = MaterialTheme.typography.titleLarge)
+                if (n.statement.isNotBlank()) Text(n.statement, color = Ink,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 8.dp))
                 Text(if (conns.isEmpty()) "No connections yet"
                      else "Connects to: ${conns.joinToString(", ")}",
                     color = Muted, style = MaterialTheme.typography.bodyMedium,

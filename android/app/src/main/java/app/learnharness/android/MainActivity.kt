@@ -1,27 +1,17 @@
 package app.learnharness.android
 
-import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.webkit.ConsoleMessage
-import android.webkit.WebChromeClient
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 
 /**
  * Native Compose shell (Muse-app anatomy, owner order 2026-12-29).
- * WebView remains only as fallback for graph/plugins/settings screens.
+ * NO WEBVIEW (owner hard rule): every screen native Compose.
  */
 class MainActivity : ComponentActivity() {
 
@@ -45,7 +35,6 @@ class MainActivity : ComponentActivity() {
                     },
                     onShareLogs = { shareLogs() },
                     onExit = { exitApp("native overflow Exit") },
-                    webFallback = { path -> WebFallback(path) },
                 )
             }
         }
@@ -82,37 +71,4 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_EXIT = "app.learnharness.android.EXIT"
         const val EXTRA_SHARE = "app.learnharness.android.SHARE_LOGS"
     }
-}
-
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun WebFallback(path: String) {
-    AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = { ctx ->
-            WebView(ctx).apply {
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                settings.databaseEnabled = true
-                settings.mediaPlaybackRequiresUserGesture = false
-                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                settings.useWideViewPort = true
-                settings.loadWithOverviewMode = false
-                settings.textZoom = 100
-                settings.setSupportZoom(false)
-                webViewClient = WebViewClient()
-                webChromeClient = object : WebChromeClient() {
-                    override fun onConsoleMessage(message: ConsoleMessage?): Boolean {
-                        AppLog.log("webview console [${message?.messageLevel()}] " +
-                            "${message?.message()?.take(300)}")
-                        return true
-                    }
-                }
-                loadUrl(
-                    "http://127.0.0.1:${ServerState.port}$path",
-                    mapOf("X-LH-Android-Token" to ServerState.token),
-                )
-            }
-        },
-    )
 }
