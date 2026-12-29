@@ -45,6 +45,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -185,6 +187,44 @@ private val MicIcon: ImageVector = ImageVector.Builder(
         close()
     }
 }.build()
+
+
+/** Muse tab anatomy: 24dp outline stroke icons, muted unselected / ink selected. */
+private fun outlineIcon(name: String, block: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit): ImageVector =
+    ImageVector.Builder(name = name, defaultWidth = 24.dp, defaultHeight = 24.dp,
+        viewportWidth = 24f, viewportHeight = 24f).apply {
+        path(fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f,
+            strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round, pathBuilder = block)
+    }.build()
+
+private val ChatTabIcon = outlineIcon("ChatTab") {
+    moveTo(21f, 11.5f); curveTo(21f, 16.2f, 17f, 20f, 12f, 20f)
+    curveTo(10.6f, 20f, 9.3f, 19.7f, 8.1f, 19.2f); lineTo(3.5f, 20.5f); lineTo(4.8f, 16.2f)
+    curveTo(3.7f, 14.8f, 3f, 13.2f, 3f, 11.5f); curveTo(3f, 6.8f, 7f, 3f, 12f, 3f)
+    curveTo(17f, 3f, 21f, 6.8f, 21f, 11.5f); close()
+}
+private val FeedTabIcon = outlineIcon("FeedTab") {
+    moveTo(6f, 3f); horizontalLineTo(18f); curveTo(19.1f, 3f, 20f, 3.9f, 20f, 5f)
+    verticalLineTo(19f); curveTo(20f, 20.1f, 19.1f, 21f, 18f, 21f); horizontalLineTo(6f)
+    curveTo(4.9f, 21f, 4f, 20.1f, 4f, 19f); verticalLineTo(5f)
+    curveTo(4f, 3.9f, 4.9f, 3f, 6f, 3f); close()
+    moveTo(8f, 8f); horizontalLineTo(16f); moveTo(8f, 12f); horizontalLineTo(16f)
+    moveTo(8f, 16f); horizontalLineTo(12.5f)
+}
+private val IdeasTabIcon = outlineIcon("IdeasTab") {
+    moveTo(9f, 18f); horizontalLineTo(15f); moveTo(10f, 21f); horizontalLineTo(14f)
+    moveTo(12f, 3f); curveTo(8.7f, 3f, 6f, 5.7f, 6f, 9f)
+    curveTo(6f, 11f, 7f, 12.5f, 8.5f, 13.7f); curveTo(9.2f, 14.3f, 9.5f, 14.9f, 9.5f, 15.8f)
+    horizontalLineTo(14.5f); curveTo(14.5f, 14.9f, 14.8f, 14.3f, 15.5f, 13.7f)
+    curveTo(17f, 12.5f, 18f, 11f, 18f, 9f); curveTo(18f, 5.7f, 15.3f, 3f, 12f, 3f); close()
+}
+private val GoalsTabIcon = outlineIcon("GoalsTab") {
+    moveTo(7f, 3.5f); horizontalLineTo(17f); curveTo(18.9f, 3.5f, 20.5f, 5.1f, 20.5f, 7f)
+    verticalLineTo(17f); curveTo(20.5f, 18.9f, 18.9f, 20.5f, 17f, 20.5f); horizontalLineTo(7f)
+    curveTo(5.1f, 20.5f, 3.5f, 18.9f, 3.5f, 17f); verticalLineTo(7f)
+    curveTo(3.5f, 5.1f, 5.1f, 3.5f, 7f, 3.5f); close()
+    moveTo(8f, 12.5f); lineTo(11f, 15.5f); lineTo(16.5f, 9f)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -380,17 +420,16 @@ fun NativeApp(onRetryServer: () -> Unit, onShareLogs: () -> Unit, onExit: () -> 
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     listOf(
-                        Tab.CHAT to Icons.Filled.Home,
-                        Tab.FEED to Icons.Filled.List,
-                        Tab.IDEAS to Icons.Filled.Star,
-                        Tab.GOALS to Icons.Filled.CheckCircle,
+                        Tab.CHAT to ChatTabIcon,
+                        Tab.FEED to FeedTabIcon,
+                        Tab.IDEAS to IdeasTabIcon,
+                        Tab.GOALS to GoalsTabIcon,
                     ).forEach { (t, icon) ->
                         Box(Modifier.size(52.dp).clip(CircleShape)
-                            .background(if (tab == t) Surface else Color.Transparent)
                             .clickable { tab = t },
                             contentAlignment = Alignment.Center) {
                             Icon(icon, t.name, tint = if (tab == t) Ink else Muted,
-                                modifier = Modifier.size(26.dp))
+                                modifier = Modifier.size(25.dp))
                         }
                     }
                 }
