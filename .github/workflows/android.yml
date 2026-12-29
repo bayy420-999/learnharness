@@ -1,0 +1,108 @@
+name: Android APK
+
+# Builds the Android shell (embedded Termux Node + curated standalone server
+# bundle) and uploads a debug-signed APK artifact. Tag pushes matching
+# v*-android.* go through android-release.yml, which calls this workflow and
+# additionally publishes a GitHub Release (see the release step below).
+# Separate caller because paths filters on branch pushes would otherwise
+# suppress tag pushes.
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "scripts/android/**"
+      - ".github/workflows/android.yml"
+      - ".github/workflows/android-release.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+  NODE_OPTIONS: --max-old-space-size=4096
+
+jobs:
+  build:
+    name: Build debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write # only used by the tag release step
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages + patchelf
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          sudo apt-get update -qq && sudo apt-get install -y -qq patchelf
+
+      # No committed Gradle wrapper: gradle-wrapper.jar is binary and this
+      # fork is pushed via the GitHub API snapshot flow (UTF-8 only).
+      # setup-gradle provides the same pinned Gradle 8.9 + dependency cache.
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Cache Termux debs + npm natives
+        uses: actions/cache@v4
+        with:
+          path: .android-build-cache/termux-debs
+          key: termux-debs-${{ hashFiles('scripts/android/stage-node.py') }}
+
+      - run: npm ci --no-audit --no-fund
+
+      - name: Build + curate server bundle
+        run: python3 scripts/android/build-bundle.py
+
+      - name: Stage Termux Node jniLibs
+        run: python3 scripts/android/stage-node.py
+
+      - name: Assemble debug APK
+        working-directory: android
+        run: gradle assembleDebug --stacktrace
+
+      - name: Name APK
+        id: apk
+        run: |
+          version=$(node -p "require('./package.json').version")
+          name="learnharness-${version}-android-debug-${GITHUB_SHA::7}.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$name"
+          ls -la "$name"
+          sha256sum "$name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.name }}
+          path: ${{ steps.apk.outputs.name }}
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (tag builds, debug-signed)
+        if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-android.')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "${{ steps.apk.outputs.name }}" \
+            --title "LearnHarness Android $GITHUB_REF_NAME (debug-signed)" \
+            --notes "Debug-signed APK (not for Play Store). Embedded Node + standalone server bundle; arm64-v8a, Android 10+. Built by CI from $GITHUB_SHA."
